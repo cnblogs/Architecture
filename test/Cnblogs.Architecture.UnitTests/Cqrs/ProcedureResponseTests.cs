@@ -35,8 +35,8 @@ public class ProcedureResponseTests
     public void IsSuccess_NoFailedStep_True()
     {
         // Arrange
-        ProcedureResponse withoutView = new();
-        ProcedureResponse<string> withView = ProcedureResponse<string>.Success("view");
+        var withoutView = ProcedureResponse.Success();
+        var withView = ProcedureResponse<string>.Success("view");
 
         // Act
 
@@ -44,6 +44,22 @@ public class ProcedureResponseTests
         Assert.True(withoutView.IsSuccess());
         Assert.True(withView.IsSuccess());
         Assert.Null(withView.Failure);
+    }
+
+    [Fact]
+    public void Success_WithoutView_ReturnsSuccessfulResponseOfOwnType()
+    {
+        // Arrange
+
+        // Act
+        var withoutView = ProcedureResponse.Success();
+        ProcedureResponse withViewType = ProcedureResponse<string>.Success();
+
+        // Assert
+        Assert.True(withoutView.IsSuccess());
+        Assert.Null(withoutView.Failure);
+        Assert.True(withViewType.IsSuccess());
+        Assert.IsType<ProcedureResponse<string>>(withViewType);
     }
 
     [Fact]

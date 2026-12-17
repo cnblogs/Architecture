@@ -71,7 +71,7 @@ public sealed class CloseInvoiceProcedureHandler(ISender sender)
 }
 ```
 
-- `IProcedure` 没有返回体，响应是 `ProcedureResponse`；`IProcedure<TView>` 的响应是 `ProcedureResponse<TView>`。
+- `IProcedure` 没有返回体，响应是 `ProcedureResponse`，全部步骤成功时返回 `ProcedureResponse.Success()`；`IProcedure<TView>` 的响应是 `ProcedureResponse<TView>`，成功时返回 `ProcedureResponse<TView>.Success(view)`（不需要返回值时用无参的 `Success()`）。
 - 注入 `ISender` 而不是 `IMediator`，编排只需要 `Send`。
 - 步骤失败时用 `ProcedureResponse.Fail(步骤的响应, 步骤名)` 返回，HTTP 响应与直接调用该命令失败时完全一致：400 校验错误、429 并发、带 `ErrorCode` 的 Cqrs 错误体，自定义 mapper 收到的也是该步骤的响应。Procedure 自身不声明 `TError`。
 - `ValidateOnly` 按约定声明为最后一个参数，并透传给每个命令，干跑才有意义。

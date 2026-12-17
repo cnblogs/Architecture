@@ -107,7 +107,7 @@ public static class EndPointExtensions
     {
         foreach (var assembly in assemblies)
         {
-            foreach (Type type in assembly.GetTypes())
+            foreach (var type in assembly.GetTypes())
             {
                 builder.SubscribeByEventHandler(type);
             }

@@ -15,6 +15,6 @@ public class CreateStringProcedureHandler(ISender sender) : IProcedureHandler<Cr
             return ProcedureResponse.Fail(created, nameof(CreateCommand));
         }
 
-        return new ProcedureResponse();
+        return ProcedureResponse.Success();
     }
 }

@@ -39,6 +39,15 @@ public record ProcedureResponse : CommandResponse
     }
 
     /// <summary>
+    ///     Create a successful <see cref="ProcedureResponse" />, for procedures that have no view to return.
+    /// </summary>
+    /// <returns>A successful <see cref="ProcedureResponse" />.</returns>
+    public static ProcedureResponse Success()
+    {
+        return new ProcedureResponse();
+    }
+
+    /// <summary>
     ///     Create a <see cref="ProcedureResponse" /> for a failed step.
     /// </summary>
     /// <param name="failure">The response of the failed step.</param>
