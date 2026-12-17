@@ -29,6 +29,23 @@ public class AddMcpTests
     }
 
     [Fact]
+    public void AddMcp_ToolCollectionKnowsServicesRegisteredInContainer()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddCqrs(typeof(AddMcpTests).Assembly).AddMcp();
+        services.AddScoped<McpTenantContext>();
+
+        // Act
+        var collection = services.BuildServiceProvider().GetRequiredService<CqrsMcpToolCollection>();
+
+        // Assert — services registered after AddMcp() are seen too.
+        Assert.True(collection.IsService(typeof(McpTenantContext)));
+        Assert.True(collection.IsService(typeof(IHttpContextAccessor)));
+        Assert.False(collection.IsService(typeof(CqrsMcpToolCollectionTests)));
+    }
+
+    [Fact]
     public void AddMcp_CanBeCalledTwice()
     {
         // Arrange

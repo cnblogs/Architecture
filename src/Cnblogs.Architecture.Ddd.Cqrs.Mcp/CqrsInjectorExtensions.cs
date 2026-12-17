@@ -34,7 +34,8 @@ public static class CqrsInjectorExtensions
     public static CqrsInjector AddMcp(this CqrsInjector injector)
     {
         injector.Services.AddHttpContextAccessor();
-        injector.Services.TryAddSingleton<CqrsMcpToolCollection>();
+        // The collection is given the service collection so tool factories can tell DI services from tool arguments.
+        injector.Services.TryAddSingleton(_ => new CqrsMcpToolCollection(injector.Services));
         injector.Services.TryAddEnumerable(
             ServiceDescriptor.Transient<IConfigureOptions<McpServerOptions>, CqrsMcpOptionsSetup>());
         injector.Services.AddMcpServer()

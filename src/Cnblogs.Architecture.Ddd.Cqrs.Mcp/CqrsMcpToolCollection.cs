@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 
 namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
@@ -12,6 +13,24 @@ namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 public sealed class CqrsMcpToolCollection
 {
     private readonly ConcurrentDictionary<string, McpServerTool> _tools = new(StringComparer.Ordinal);
+    private readonly IServiceCollection? _serviceCollection;
+
+    /// <summary>
+    ///     Creates an empty tool collection. It cannot tell which types are registered in dependency injection, so use
+    ///     <c>AddCqrs(...).AddMcp()</c> to register the collection instead.
+    /// </summary>
+    public CqrsMcpToolCollection()
+    {
+    }
+
+    /// <summary>
+    ///     Creates an empty tool collection that knows the services registered in <paramref name="serviceCollection" />.
+    /// </summary>
+    /// <param name="serviceCollection">The collection the application's service provider is built from.</param>
+    internal CqrsMcpToolCollection(IServiceCollection serviceCollection)
+    {
+        _serviceCollection = serviceCollection;
+    }
 
     /// <summary>
     ///     The registered tools, keyed by tool name.
@@ -30,5 +49,44 @@ public sealed class CqrsMcpToolCollection
             throw new InvalidOperationException(
                 $"Duplicate MCP tool name '{tool.ProtocolTool.Name}'. Use a different tool or group name.");
         }
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="type" /> is registered in dependency injection without a service key, so a tool factory
+    ///     parameter of that type is injected from the request's service provider instead of being asked from the model.
+    /// </summary>
+    /// <remarks>
+    ///     The service provider built by <c>Microsoft.Extensions.DependencyInjection</c> does not implement
+    ///     <see cref="IServiceProviderIsService" />, so registrations are read from the
+    ///     <see cref="IServiceCollection" /> the provider was built from.
+    /// </remarks>
+    /// <param name="type">The type to check.</param>
+    public bool IsService(Type type)
+    {
+        if (type == typeof(IServiceProvider) || type == typeof(IServiceScopeFactory))
+        {
+            return true;
+        }
+
+        if (_serviceCollection is null)
+        {
+            return false;
+        }
+
+        var definition = type.IsGenericType ? type.GetGenericTypeDefinition() : null;
+        foreach (var descriptor in _serviceCollection)
+        {
+            if (descriptor.ServiceKey is not null)
+            {
+                continue;
+            }
+
+            if (descriptor.ServiceType == type || (definition is not null && descriptor.ServiceType == definition))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

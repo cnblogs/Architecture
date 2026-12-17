@@ -18,7 +18,7 @@ internal static class CqrsToolDispatcher
     /// <param name="services">The MCP request's service provider (the request scope in stateless mode).</param>
     /// <param name="cancellationToken">The cancellation token of the MCP request.</param>
     /// <returns>The marshalled, LLM-consumable result.</returns>
-    public static async Task<object?> DispatchAsync<TRequest>(TRequest request, IServiceProvider services, CancellationToken cancellationToken)
+    public static async Task<object?> DispatchAsync(object? request, IServiceProvider services, CancellationToken cancellationToken)
     {
         using var scope = services.CreateScope();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
