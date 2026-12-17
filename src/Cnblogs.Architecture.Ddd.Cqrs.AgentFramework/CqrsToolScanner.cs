@@ -1,5 +1,5 @@
-using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
 using System.Reflection;
+using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
 
 namespace Cnblogs.Architecture.Ddd.Cqrs.AgentFramework;
 

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <Description>
-Expose CQRS Commands and Queries as Model Context Protocol (MCP) tools over the Streamable HTTP transport, in the same delegate-first style as MapCommand/MapQuery. Tool calls dispatch in-process over MediatR's IMediator and run through the same validation/logging/cache/lock/enricher pipeline. Call MapMcp() to serve the tools; the endpoint coexists with MapCommand/MapQuery/MapAgent.
+Expose CQRS Commands, Queries and web layer Procedures/Compositions as Model Context Protocol (MCP) tools over the Streamable HTTP transport, in the same delegate-first style as MapCommand/MapQuery. Tool calls dispatch in-process over MediatR's IMediator and run through the same validation/logging/cache/lock/enricher pipeline. Call MapMcp() to serve the tools; the endpoint coexists with MapCommand/MapQuery/MapAgent.
 Commonly used types:
 Cnblogs.Architecture.Ddd.Cqrs.Mcp.CqrsInjectorExtensions
 Cnblogs.Architecture.Ddd.Cqrs.Mcp.CqrsMcpEndpointExtensions
@@ -12,13 +12,7 @@ Cnblogs.Architecture.Ddd.Cqrs.Mcp.CqrsMcpToolCollection
   </PropertyGroup>
 
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\Cnblogs.Architecture.Ddd.Cqrs.Abstractions\Cnblogs.Architecture.Ddd.Cqrs.Abstractions.csproj" />
-    <ProjectReference Include="..\Cnblogs.Architecture.Ddd.Cqrs.DependencyInjection\Cnblogs.Architecture.Ddd.Cqrs.DependencyInjection.csproj" />
-    <ProjectReference Include="..\Cnblogs.Architecture.Ddd.Infrastructure.Abstractions\Cnblogs.Architecture.Ddd.Infrastructure.Abstractions.csproj" />
+    <ProjectReference Include="..\Cnblogs.Architecture.Ddd.Cqrs.AspNetCore\Cnblogs.Architecture.Ddd.Cqrs.AspNetCore.csproj" />
   </ItemGroup>
 
   <ItemGroup>

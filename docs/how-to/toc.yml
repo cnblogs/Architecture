@@ -4,6 +4,8 @@
   href: implement-command.md
 - name: 实现查询
   href: implement-query.md
+- name: 编排命令与查询
+  href: orchestrate-commands.md
 - name: 暴露 HTTP API
   href: expose-api.md
 - name: 生成与使用 ServiceAgent

@@ -74,4 +74,16 @@ public class CqrsToolScannerTests
 
         Assert.Empty(descriptors);
     }
+
+    [Fact]
+    public void ScanTypes_OrchestrationRequest_NotExposed()
+    {
+        // An agent is an orchestrator itself: procedures and compositions are never exposed as its tools.
+        var descriptors = CqrsToolScanner.ScanTypes(
+            [typeof(AgentProcedure), typeof(AgentComposition)],
+            new CqrsAgentOptions { Discovery = ToolDiscovery.AllValidRequests },
+            XmlDoc);
+
+        Assert.Empty(descriptors);
+    }
 }

@@ -4,7 +4,7 @@
 
 ## 前提：API 用 MapQuery / MapCommand 注册端点
 
-生成器从真实端点导出契约，因此 API 必须用 `MapQuery<T>` / `MapCommand<T>`（或 Delegate 形式）注册，路由里不要夹带手工 `MapGet`。`WithServiceAgentGroup<TBuilder>(name, errorType)` 可把端点分组，生成器按组生成多个 Service。
+生成器从真实端点导出契约，因此 API 必须用 `MapQuery<T>` / `MapCommand<T>`（或 Delegate 形式）注册，路由里不要夹带手工 `MapGet`。`MapPostProcedure` / `MapPutProcedure` / `MapComposition` 注册的端点同样参与生成。`WithServiceAgentGroup<TBuilder>(name, errorType)` 可把端点分组，生成器按组生成多个 Service。
 
 ## 服务端：生成
 
@@ -49,6 +49,8 @@ MyApp.ServiceAgent/
 ```
 
 分页端点生成 `Task<PagedList<InvoiceDto>> ListInvoicesAsync(int? pageIndex = null, int? pageSize = null, string? orderByString = null)`；命令生成 `Task<CommandResponse<TView?, InvoiceError>>`；HEAD 端点生成 `HasXxxAsync()`；`-` 占位路由生成可空参数（`corpId?.ToString() ?? "-"`）。
+
+Procedure 端点生成 `Task<CommandResponse<TView?, InvoiceError>> CloseInvoiceAsync(...)`：方法名去掉 `Procedure` 后缀，`TError` 取所在分组的错误类型，错误码来自失败的那个 Command。Composition 端点像查询一样生成。
 
 注意：`ValidateOnly` 没有特殊处理，它作为命令的普通属性随 Payload 传递。
 

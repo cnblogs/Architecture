@@ -64,6 +64,12 @@ public class CqrsEndpointDescriptorBuilderTests
 
     public record DeleteCommand(int Id, bool NeedError, bool ValidateOnly = false) : ICommand<string, TestError>;
 
+    public record CloseItemProcedure(int Id) : IProcedure<string>;
+
+    public record ArchiveItemProcedure(int Id) : IProcedure;
+
+    public record GetItemComposition(int Id) : IComposition<string>;
+
     public class DummyDependency;
 
     [Fact]

@@ -349,6 +349,98 @@ public class ServiceAgentEmitterTests
     }
 
     [Fact]
+    public void Emit_PostCommandWithResultAndNoPayload_GeneratesPostCommandAsync()
+    {
+        var cls = EmitClass(
+            new ManifestGroup
+            {
+                Name = "Vip",
+                ErrorType = Error("VipError"),
+                Endpoints =
+                [
+                    Command(
+                        "POST",
+                        "/api/v1/invoices/{id:long}:close",
+                        "CloseInvoiceProcedure",
+                        ResponseShape.Item,
+                        Dto("VipProductDto"),
+                        null,
+                        [Route("Id", Sys("Int64"), "id")])
+                ]
+            });
+
+        Assert.Contains("Task<CommandResponse<VipProductDto, VipError>> CloseInvoiceAsync(long id)", cls);
+        Assert.Contains("PostCommandAsync<VipProductDto>(", cls);
+    }
+
+    [Fact]
+    public void Emit_PutCommandWithResultAndNoPayload_GeneratesPutCommandAsync()
+    {
+        var cls = EmitClass(
+            new ManifestGroup
+            {
+                Name = "Vip",
+                ErrorType = Error("VipError"),
+                Endpoints =
+                [
+                    Command(
+                        "PUT",
+                        "/api/v1/invoices/{id:long}:sync",
+                        "SyncInvoiceProcedure",
+                        ResponseShape.Item,
+                        Dto("VipProductDto"),
+                        null,
+                        [Route("Id", Sys("Int64"), "id")])
+                ]
+            });
+
+        Assert.Contains("Task<CommandResponse<VipProductDto, VipError>> SyncInvoiceAsync(long id)", cls);
+        Assert.Contains("PutCommandAsync<VipProductDto>(", cls);
+    }
+
+    [Fact]
+    public void Emit_PostCommandWithoutResultAndPayload_GeneratesPostCommandAsync()
+    {
+        var cls = EmitClass(
+            new ManifestGroup
+            {
+                Name = "Vip",
+                ErrorType = Error("VipError"),
+                Endpoints =
+                [
+                    Command(
+                        "POST",
+                        "/api/v1/notes:publish",
+                        "PublishNotesProcedure",
+                        ResponseShape.None,
+                        null,
+                        null,
+                        [])
+                ]
+            });
+
+        Assert.Contains("Task<CommandResponse<VipError>> PublishNotesAsync()", cls);
+        Assert.Contains("PostCommandAsync(", cls);
+    }
+
+    [Fact]
+    public void Emit_Composition_SuffixStrippedFromMethodName()
+    {
+        var cls = EmitClass(
+            new ManifestGroup
+            {
+                Name = "Vip",
+                Endpoints =
+                [
+                    Query("/api/v1/dashboard", "GetDashboardComposition", ResponseShape.Item, Dto("VipProductDto"), [])
+                ]
+            });
+
+        Assert.Contains("Task<VipProductDto?> GetDashboardAsync()", cls);
+        Assert.Contains("GetItemAsync<VipProductDto>(", cls);
+    }
+
+    [Fact]
     public void Emit_NullableRouteExpansion_CollapsesIntoOneMethod()
     {
         var full = "/api/v1/apps/{appId}/strings/{stringId:int}/value";

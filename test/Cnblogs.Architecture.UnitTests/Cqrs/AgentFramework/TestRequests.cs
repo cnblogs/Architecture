@@ -1,5 +1,6 @@
 using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
 using Cnblogs.Architecture.Ddd.Cqrs.AgentFramework;
+using Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 using Cnblogs.Architecture.Ddd.Domain.Abstractions;
 using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
 
@@ -46,6 +47,16 @@ public record AgentExcludedCommand(string Title, bool ValidateOnly = false) : IC
 
 /// <summary>Command opted in via the marker interface rather than the attribute.</summary>
 public record AgentMarkerCommand(string Title, bool ValidateOnly = false) : ICommand<AgentTestError>, IAgentTool;
+
+/// <summary>
+///     Web layer orchestration types. An agent orchestrates Commands and Queries by itself, so these are never
+///     exposed as its tools, even under <see cref="ToolDiscovery.AllValidRequests" />.
+/// </summary>
+[AgentTool]
+public record AgentProcedure(int Id) : IProcedure<string>;
+
+[AgentTool]
+public record AgentComposition(int Id) : IComposition<string>;
 
 /// <summary>Two distinct types with the same simple name, to exercise duplicate-name detection.</summary>
 public static class CollisionSetA

@@ -4,6 +4,7 @@ using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
 using Cnblogs.Architecture.IntegrationTestProject.Application.Commands;
 using Cnblogs.Architecture.IntegrationTestProject.Application.Queries;
 using Cnblogs.Architecture.IntegrationTestProject.Models;
+using Cnblogs.Architecture.IntegrationTestProject.Orchestration;
 using Cnblogs.Architecture.IntegrationTestProject.Payloads;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
@@ -46,5 +47,19 @@ public class TestController(IMediator mediator) : ApiControllerBase
     {
         var response = await mediator.Send(new CreateArticleCommand(payload.Title));
         return HandleCommandResponse(response);
+    }
+
+    [HttpPost("orchestration/strings")]
+    public async Task<IActionResult> CreateStringAsync([FromBody] CreateStringProcedure procedure)
+    {
+        return HandleProcedureResponse(await mediator.Send(procedure));
+    }
+
+    [HttpPut("orchestration/strings/{id:int}")]
+    public async Task<IActionResult> UpdateStringAsync(int id, [FromBody] UpdatePayload payload)
+    {
+        var response =
+            await mediator.Send(new UpdateStringProcedure(id, payload.NeedValidationError, payload.NeedExecutionError));
+        return HandleProcedureResponse(response);
     }
 }

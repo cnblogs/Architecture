@@ -9,6 +9,7 @@ using Cnblogs.Architecture.IntegrationTestProject;
 using Cnblogs.Architecture.IntegrationTestProject.Application.Commands;
 using Cnblogs.Architecture.IntegrationTestProject.Application.Queries;
 using Cnblogs.Architecture.IntegrationTestProject.Models;
+using Cnblogs.Architecture.IntegrationTestProject.Orchestration;
 using Cnblogs.Architecture.IntegrationTestProject.Payloads;
 using Cnblogs.Architecture.TestIntegrationEvents;
 using Microsoft.AspNetCore.Mvc;
@@ -68,6 +69,18 @@ v2.MapQuery<GetArticleQuery>("articles/{id:int}");
 v1.MapPostCommand<CreateCommand>("generic-map/strings");
 v1.MapPutCommand<UpdateCommand>("generic-map/strings");
 v1.MapDeleteCommand<DeleteCommand>("generic-map/strings/{id:int}");
+
+// procedures and compositions: web layer orchestrations over the commands and queries above
+v1.MapPostProcedure<CreateStringProcedure>("orchestration/strings");
+v1.MapPostProcedure(
+    "orchestration/strings/{id:int}:update",
+    (int id, [FromBody] UpdatePayload payload)
+        => new UpdateStringProcedure(id, payload.NeedValidationError, payload.NeedExecutionError));
+v1.MapProcedure(
+    "orchestration/strings/{id:int}:updateWithoutBody",
+    ([AsParameters] UpdateStringProcedure procedure) => procedure,
+    HttpMethod.Put);
+v1.MapComposition<GetStringComposition>("orchestration/strings/{stringId:int}", enableHead: true);
 
 app.Subscribe<TestIntegrationEvent>();
 

@@ -1,14 +1,18 @@
 ﻿using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
 using MediatR;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 
 /// <summary>
-///     Execute command returned by endpoint handler, and then map command response to HTTP response.
+///     Execute the command or procedure returned by endpoint handler, and then map its response to HTTP response.
 /// </summary>
-public class CommandEndpointHandler(IMediator mediator, IOptions<CqrsHttpOptions> options) : IEndpointFilter
+public partial class CommandEndpointHandler(
+    IMediator mediator,
+    IOptions<CqrsHttpOptions> options,
+    ILogger<CommandEndpointHandler> logger) : IEndpointFilter
 {
     private readonly CqrsHttpOptions _options = options.Value;
 
@@ -39,6 +43,18 @@ public class CommandEndpointHandler(IMediator mediator, IOptions<CqrsHttpOptions
         {
             throw new InvalidOperationException(
                 $"response for request({response.GetType().Name}) is not CommandResponse");
+        }
+
+        if (commandResponse is ProcedureResponse { Failure: not null } procedure)
+        {
+            // A step of the procedure failed. Map the HTTP response with the response of that step, so the caller
+            // gets exactly what it would get if the step was called directly.
+            LogProcedureStepFailed(
+                logger,
+                command.GetType().Name,
+                procedure.FailedStep ?? procedure.Failure.GetType().Name,
+                procedure.Failure.GetErrorMessage());
+            commandResponse = procedure.Failure;
         }
 
         if (commandResponse.IsSuccess())
@@ -123,4 +139,7 @@ public class CommandEndpointHandler(IMediator mediator, IOptions<CqrsHttpOptions
 
         return Results.Problem(response.GetErrorMessage(), statusCode: 400, title: "Execution failed");
     }
+
+    [LoggerMessage(LogLevel.Warning, "Procedure {Procedure} failed at step {Step}: {Message}")]
+    private static partial void LogProcedureStepFailed(ILogger logger, string procedure, string step, string message);
 }

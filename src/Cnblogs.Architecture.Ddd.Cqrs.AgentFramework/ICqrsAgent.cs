@@ -1,3 +1,4 @@
+using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
 using Cnblogs.Architecture.Ddd.Cqrs.DependencyInjection;
 
 namespace Cnblogs.Architecture.Ddd.Cqrs.AgentFramework;
@@ -7,7 +8,12 @@ namespace Cnblogs.Architecture.Ddd.Cqrs.AgentFramework;
 ///     Implementations are discovered by scanning the assemblies passed to <see cref="CqrsInjector" /> and registered
 ///     automatically — no manual registration is required.
 /// </summary>
-public interface ICqrsAgent
+/// <remarks>
+///     An agent is an <see cref="IOrchestration" />: it orchestrates Commands and Queries itself by calling tools, so
+///     only Commands and Queries are exposed to it. Procedures and compositions are left to callers that need a fixed
+///     sequence of steps.
+/// </remarks>
+public interface ICqrsAgent : IOrchestration
 {
     /// <summary>The agent name (also used as its identity and keyed-service key).</summary>
     string Name { get; }

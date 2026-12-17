@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
+using Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 using Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 using Cnblogs.Architecture.UnitTests.Cqrs.AgentFramework;
 
@@ -67,6 +68,54 @@ public class CqrsToolDispatcherTests
 
         // Assert
         Assert.Equal("created", result);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_ProcedureSuccess_ReturnsViewAsync()
+    {
+        // Arrange
+        var mediator = Substitute.For<IMediator>();
+        mediator.Send(Arg.Any<object>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<object?>(ProcedureResponse<string>.Success("updated")));
+        var provider = BuildProvider(mediator);
+
+        // Act
+        var result = await CqrsToolDispatcher.DispatchAsync(
+            new McpUpdateThingProcedure(1),
+            provider,
+            CancellationToken.None);
+
+        // Assert
+        Assert.Equal("updated", result);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_ProcedureFailedStep_ReturnsStepErrorAsync()
+    {
+        // Arrange
+        var validationErrors = new ValidationErrors { new("Id is required", nameof(McpUpdateThingProcedure.Id)) };
+        var failedStep = new CommandResponse<string, AgentTestError>
+        {
+            IsValidationError = true,
+            ErrorMessage = "Validation failed",
+            ValidationErrors = validationErrors,
+        };
+        var mediator = Substitute.For<IMediator>();
+        mediator.Send(Arg.Any<object>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<object?>(ProcedureResponse<string>.Fail(failedStep, "UpdateThingCommand")));
+        var provider = BuildProvider(mediator);
+
+        // Act
+        var result = await CqrsToolDispatcher.DispatchAsync(
+            new McpUpdateThingProcedure(0),
+            provider,
+            CancellationToken.None);
+
+        // Assert — the failed step is reported, not the procedure's own (empty) error state.
+        var json = JsonSerializer.SerializeToNode(result)!.AsObject();
+        Assert.Equal("validation", json["error"]!.GetValue<string>());
+        Assert.Equal("Validation failed", json["message"]!.GetValue<string>());
+        Assert.Equal("Id is required", json["fields"]!["Id"]![0]!.GetValue<string>());
     }
 
     [Fact]
