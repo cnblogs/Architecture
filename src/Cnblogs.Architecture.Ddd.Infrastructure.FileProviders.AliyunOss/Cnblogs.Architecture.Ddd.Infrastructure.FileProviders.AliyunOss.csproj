@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <ItemGroup>
-      <PackageReference Include="AlibabaCloud.OSS.V2" Version="0.3.0" />
-      <PackageReference Include="Aliyun.Credentials" Version="1.5.4" />
-      <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.0" />
+      <PackageReference Include="AlibabaCloud.OSS.V2" Version="0.4.0" />
+      <PackageReference Include="Aliyun.Credentials" Version="1.5.5" />
+      <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
     </ItemGroup>
 
     <ItemGroup>

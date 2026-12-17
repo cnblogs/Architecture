@@ -14,6 +14,8 @@ namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 ///     descriptions come from the request record's XML doc <c>&lt;param&gt;</c> comments. When you need any of those parameters
 ///     exposed, or context values (like a user id) injected, use the delegate overloads of <c>MapMcpTool</c> instead.
 /// </summary>
+// The static members are per closed generic type on purpose: every request type builds and caches its own schema once.
+// ReSharper disable StaticMemberInGenericType
 internal static class CqrsToolRequestBinder<TRequest>
 {
     /// <summary>The maximum <c>pageSize</c> the model may request, to bound token cost.</summary>
@@ -176,3 +178,4 @@ internal static class CqrsToolRequestBinder<TRequest>
         };
     }
 }
+// ReSharper restore StaticMemberInGenericType

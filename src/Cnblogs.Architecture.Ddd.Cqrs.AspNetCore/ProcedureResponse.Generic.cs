@@ -27,7 +27,7 @@ public record ProcedureResponse<TView> : ProcedureResponse, IObjectResponse
     ///     Create a successful <see cref="ProcedureResponse{TView}" /> without a view.
     /// </summary>
     /// <returns>A successful <see cref="ProcedureResponse{TView}" />.</returns>
-    public static ProcedureResponse<TView> Success()
+    public static new ProcedureResponse<TView> Success()
     {
         return new ProcedureResponse<TView>();
     }

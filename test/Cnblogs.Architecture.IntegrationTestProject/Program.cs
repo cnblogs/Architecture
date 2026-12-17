@@ -97,7 +97,7 @@ articles.MapMcpTool("get", (int id) => new GetArticleQuery(id), "Get an article 
 articles.MapMcpTool<GetArticleQuery>("get_by_record"); // description/param docs come from the record's XML doc
 articles.MapMcpTool(
     "create",
-    (ClaimsPrincipal user, string title) => new CreateArticleCommand(title),
+    (ClaimsPrincipal _, string title) => new CreateArticleCommand(title),
     "Create an article.");
 
 // MCP entry point: serves the tools above over Streamable HTTP, coexisting with the MapCommand/MapQuery

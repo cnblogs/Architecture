@@ -44,7 +44,7 @@ public class IntegrationEventHandlerTests(ITestOutputHelper testOutputHelper)
         var messages = (await SnapshotLogEventsAsync())
             .Where(x => x.MessageTemplate.Text == LogTemplates.HandledIntegratonEvent)
             .ToList();
-        var msg = Assert.Single(messages)!;
+        var msg = Assert.Single(messages);
         var value = msg.Properties["event"] as StructureValue;
         Assert.NotNull(value);
         Assert.Contains(value.Properties, prop => prop.Name == "Id" && prop.Value.ToString() == @event.Id.ToString());

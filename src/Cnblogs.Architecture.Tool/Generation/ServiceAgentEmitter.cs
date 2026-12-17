@@ -590,11 +590,11 @@ internal sealed class ServiceAgentEmitter
     }
 
     /// <summary>
-    ///     Whether a query parameter binds as a repeated query key (arrays and the common list interfaces), so the
-    ///     generated call uses <c>QueryStringBuilder.AddRange</c> instead of <c>Add</c>. Multi-rank arrays are excluded:
+    ///     Whether an <c>AddRange</c> call is needed for the generated query string builder to add values of the given
+    ///     type, so the generated call uses <c>QueryStringBuilder.AddRange</c> instead of <c>Add</c>. Multi-rank arrays are excluded:
     ///     they do not implement <c>IEnumerable&lt;T&gt;</c>, so <c>AddRange</c>'s type inference would fail.
     /// </summary>
-    private static bool IsCollection(ClrTypeRef type)
+    private static bool IsCollectionType(ClrTypeRef type)
     {
         if (type.IsArray)
         {
@@ -704,7 +704,7 @@ internal sealed class ServiceAgentEmitter
         var @default = parameter is { HasDefaultValue: true, DefaultValueLiteral: not null }
             ? " = " + parameter.DefaultValueLiteral
             : (parameter.IsNullable ? " = null" : null);
-        return new MethodParam(name, type, @default, ToCamelCase(parameter.Name), IsCollection(parameter.ClrType));
+        return new MethodParam(name, type, @default, ToCamelCase(parameter.Name), IsCollectionType(parameter.ClrType));
     }
 
     private static MethodParam BuildBodyParam(

@@ -43,7 +43,7 @@ public partial class LockableRequestBehavior<TRequest, TResponse>(
     }
 
     [LoggerMessage(LogLevel.Error, "Acquire Distribution Lock Failed, Request: {@Request}, LockKey: {LockLey}")]
-    partial void LogAcquireDistributionLockFailed(
+    private static partial void LogAcquireDistributionLockFailed(
         ILogger logger,
         TRequest request,
         string lockLey,
