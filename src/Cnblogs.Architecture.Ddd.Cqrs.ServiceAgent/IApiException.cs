@@ -26,7 +26,7 @@ public interface IApiException<out TException>
     string? UserFriendlyMessage { get; }
 
     /// <summary>
-    ///     Throw a <see cref="TException"/>.
+    ///     Throw a <typeparamref name="TException"/>.
     /// </summary>
     /// <param name="statusCode">HTTP status code, -1 if not available.</param>
     /// <param name="message">The error message.</param>
@@ -35,11 +35,11 @@ public interface IApiException<out TException>
     static abstract void Throw(int statusCode = -1, string message = "", string? userFriendlyMessage = null);
 
     /// <summary>
-    ///    Create(but not throw) a <see cref="TException"/>.
+    ///    Create(but not throw) a <typeparamref name="TException"/>.
     /// </summary>
     /// <param name="statusCode">HTTP status code, -1 if not available.</param>
     /// <param name="message">The error message.</param>
     /// <param name="userFriendlyMessage">The error message to display, can be null if such message is not available.</param>
-    /// <returns>A new instance of <see cref="TException"/>.</returns>
+    /// <returns>A new instance of <typeparamref name="TException"/>.</returns>
     static abstract TException Create(int statusCode = -1, string message = "", string? userFriendlyMessage = null);
 }

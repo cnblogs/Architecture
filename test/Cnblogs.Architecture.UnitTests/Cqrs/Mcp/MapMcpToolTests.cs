@@ -71,7 +71,7 @@ public class MapMcpToolTests
         // Act
         app.MapMcpTool(
             "create_for_user",
-            (ClaimsPrincipal user, string title) => new McpCreateThingCommand(title),
+            (ClaimsPrincipal _, string title) => new McpCreateThingCommand(title),
             "Create a thing for the current user.");
 
         // Assert
@@ -220,7 +220,7 @@ public class MapMcpToolTests
     public void MapMcpTool_DuplicateName_Throws()
     {
         // Arrange
-        var (app, tools) = BuildApp();
+        var (app, _) = BuildApp();
         app.MapMcpTool("get_thing", (int id) => new McpGetThingQuery(id), "Get a thing.");
 
         // Act
@@ -238,7 +238,7 @@ public class MapMcpToolTests
         return (app, app.Services.GetRequiredService<CqrsMcpToolCollection>());
     }
 
-    private static IEnumerable<string> SchemaProperties(McpServerTool tool)
+    private static string[] SchemaProperties(McpServerTool tool)
     {
         var schema = tool.ProtocolTool.InputSchema;
         return schema.TryGetProperty("properties", out var properties) is false
