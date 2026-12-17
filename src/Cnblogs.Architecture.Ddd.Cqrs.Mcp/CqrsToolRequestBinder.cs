@@ -178,4 +178,5 @@ internal static class CqrsToolRequestBinder<TRequest>
         };
     }
 }
+
 // ReSharper restore StaticMemberInGenericType

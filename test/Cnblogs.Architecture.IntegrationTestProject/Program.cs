@@ -8,11 +8,15 @@ using Cnblogs.Architecture.Ddd.EventBus.Dapr;
 using Cnblogs.Architecture.IntegrationTestProject;
 using Cnblogs.Architecture.IntegrationTestProject.Application.Commands;
 using Cnblogs.Architecture.IntegrationTestProject.Application.Queries;
+using Cnblogs.Architecture.IntegrationTestProject.Infrastructure;
 using Cnblogs.Architecture.IntegrationTestProject.Models;
 using Cnblogs.Architecture.IntegrationTestProject.Orchestration;
 using Cnblogs.Architecture.IntegrationTestProject.Payloads;
 using Cnblogs.Architecture.TestIntegrationEvents;
 using Microsoft.AspNetCore.Mvc;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -26,6 +30,9 @@ builder.Services.AddCqrs(Assembly.GetExecutingAssembly(), typeof(TestIntegration
     .AddDefaultDateTimeAndRandomProvider();
 
 builder.Services.AddControllers().AddCqrsModelBinderProvider().AddLongToStringJsonConverter();
+
+// Injected into the MCP tool factory below, like an application service would be.
+builder.Services.AddScoped<ITenantProvider, RequestTenantProvider>();
 
 builder.Services.AddCnblogsApiVersioning();
 
@@ -99,6 +106,18 @@ articles.MapMcpTool(
     "create",
     (ClaimsPrincipal _, string title) => new CreateArticleCommand(title),
     "Create an article.");
+// ClaimsPrincipal and DI-registered services are resolved by the framework and hidden from the tool schema, so the model
+// can neither see nor forge them.
+articles.MapMcpTool(
+    "whoami",
+    (ClaimsPrincipal user, ITenantProvider tenant) => new GetCallerQuery(user.Identity?.Name ?? "anonymous", tenant.Tenant),
+    "Get the calling user and tenant.");
+// MCP context types are provided by the MCP SDK for each request and hidden from the schema the same way.
+articles.MapMcpTool(
+    "progress",
+    (IProgress<ProgressNotificationValue> progress, RequestContext<CallToolRequestParams> request, McpServer server)
+        => new GetCallerQuery(Describe(progress), $"request:{request.Params.Name}|{Describe(server)}"),
+    "Report the MCP request context.");
 
 // MCP entry point: serves the tools above over Streamable HTTP, coexisting with the MapCommand/MapQuery
 // endpoints and the agent endpoint. Tool calls dispatch in-process via IMediator, with the request-scoped
@@ -106,6 +125,11 @@ articles.MapMcpTool(
 app.MapMcp("/mcp");
 
 app.Run();
+
+// Reports whether an injected parameter actually arrived, for the MCP tool above and the tests calling it.
+static string Describe<T>(T? value)
+    where T : class
+    => value is null ? "null" : "provided";
 
 namespace Cnblogs.Architecture.IntegrationTestProject
 {
