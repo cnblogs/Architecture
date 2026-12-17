@@ -5,9 +5,9 @@ using ModelContextProtocol.Server;
 namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 
 /// <summary>
-///     <see cref="IEndpointRouteBuilder" /> extensions that register CQRS Commands and Queries as MCP tools, in the same
-///     delegate-first style as <c>MapCommand</c>/<c>MapQuery</c>. Requires <c>AddCqrs(...).AddMcp()</c>; serve the tools with
-///     <c>MapMcp("/mcp")</c>.
+///     <see cref="IEndpointRouteBuilder" /> extensions that register CQRS Commands, Queries and web layer Procedures and
+///     Compositions as MCP tools, in the same delegate-first style as <c>MapCommand</c>/<c>MapQuery</c>. Requires
+///     <c>AddCqrs(...).AddMcp()</c>; serve the tools with <c>MapMcp("/mcp")</c>.
 /// </summary>
 public static class CqrsMcpEndpointExtensions
 {
@@ -19,7 +19,7 @@ public static class CqrsMcpEndpointExtensions
     ///     description come from the record's XML doc (<c>&lt;param&gt;</c>/<c>&lt;summary&gt;</c>) when available. When the request
     ///     needs context values (like a user id) or parameter shaping, use a delegate overload instead.
     /// </summary>
-    /// <typeparam name="TRequest">The Command/Query type.</typeparam>
+    /// <typeparam name="TRequest">The Command/Query type, or a Procedure/Composition.</typeparam>
     /// <param name="endpoints">The endpoint route builder.</param>
     /// <param name="name">The tool name, shown to the model.</param>
     /// <param name="description">The tool description, shown to the model.</param>
@@ -58,7 +58,7 @@ public static class CqrsMcpEndpointExtensions
     ///     </code>
     ///     HTTP-specific binding attributes such as <c>[FromBody]</c> have no effect in the MCP context.
     /// </remarks>
-    /// <typeparam name="TRequest">The Command/Query type returned by the factory.</typeparam>
+    /// <typeparam name="TRequest">The Command/Query/Procedure/Composition type returned by the factory.</typeparam>
     /// <param name="endpoints">The endpoint route builder.</param>
     /// <param name="name">The tool name, shown to the model.</param>
     /// <param name="factory">Builds the request from tool arguments.</param>
@@ -158,7 +158,7 @@ public static class CqrsMcpEndpointExtensions
         {
             Name = name,
             Description = description,
-            ReadOnly = CqrsRequestInspector.IsQuery(typeof(TRequest)),
+            ReadOnly = CqrsRequestInspector.IsReadonly(typeof(TRequest)),
         };
         configure?.Invoke(options);
         return options;

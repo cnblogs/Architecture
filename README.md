@@ -16,6 +16,7 @@
 - **DDD 基础设施**：`Entity<TKey>`/`IAggregateRoot` 基类与延迟领域事件；EF Core / Dapper / MongoDB 版仓储；软删除、智能枚举、可替换的 ID/时间/随机数提供器
 - **CQRS 管道**：`AddCqrs()` 一行注册处理器，校验（`IValidatable`）、缓存（`ICachableRequest`）、分布式锁（`ILockableRequest`）、结果补全（Enricher）等行为按需叠加；`CommandResponse` + 错误码统一业务失败语义
 - **Minimal API 集成**：`MapQuery`/`MapCommand` 把命令与查询映射为 Google Cloud AIP 风格的端点，自动处理 200/204/400/404/429 语义与 API 版本
+- **Web 层编排**：`IProcedure`/`IComposition` 在 Command/Query 之上组合多用例（`IOrchestration`），失败步骤原样透传；Command/Query 的 Handler 之间不互相调用
 - **ServiceAgent 代码生成**：`dotnet-cnb` 工具从真实端点导出契约，生成强类型 HTTP 客户端 NuGet 包，消费方不再手写 HttpClient
 - **集成事件**：基于 Dapr pub/sub 的跨服务事件，进程内缓冲、批量发布、失败自动降级重试
 - **AI 工具集成**：`[AgentTool]` 标记的命令/查询自动生成为 Microsoft Agent Framework 工具，复用与 HTTP 相同的管道
@@ -45,6 +46,7 @@ v1.MapCommand("articles", ([FromBody] CreateArticlePayload p)  // POST /api/v1/a
   [定义聚合根与领域事件](docs/how-to/define-aggregate.md)、
   [实现命令](docs/how-to/implement-command.md)、
   [实现查询](docs/how-to/implement-query.md)、
+  [编排命令与查询](docs/how-to/orchestrate-commands.md)、
   [暴露 HTTP API](docs/how-to/expose-api.md)、
   [生成与使用 ServiceAgent](docs/how-to/setup-service-agent.md)、
   [查询缓存](docs/how-to/cache-queries.md)、

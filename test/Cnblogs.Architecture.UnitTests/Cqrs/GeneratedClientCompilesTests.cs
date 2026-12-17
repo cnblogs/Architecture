@@ -50,6 +50,14 @@ public class GeneratedClientCompilesTests
                 (int id, CqrsEndpointDescriptorBuilderTests.UpdatePayload payload)
                     => new CqrsEndpointDescriptorBuilderTests.UpdateCommand());
 
+            // Procedures and compositions: a procedure with a view but no body, one bound from the body, and a
+            // composition mapped like a query.
+            app.MapPostProcedure(
+                "items/{id:int}:close",
+                (int id) => new CqrsEndpointDescriptorBuilderTests.CloseItemProcedure(id));
+            app.MapPostProcedure<CqrsEndpointDescriptorBuilderTests.ArchiveItemProcedure>("items:archive");
+            app.MapComposition<CqrsEndpointDescriptorBuilderTests.GetItemComposition>("items/{id:int}/composed");
+
             // Act — StartAsync fires ApplicationStarted, which triggers the exporter (writes the manifest and then
             // stops the host on its own). Poll until the file is non-empty: File.WriteAllText creates the file
             // before the content lands, and File.Exists alone can race a zero-byte read on Linux.
@@ -107,6 +115,24 @@ public class GeneratedClientCompilesTests
                      && f.Content.Contains(
                          "CqrsEndpointDescriptorBuilderTests.CreateBlogCommand",
                          StringComparison.Ordinal));
+
+            // Procedures are generated like commands (without the request type suffix), and a procedure with a view
+            // but no payload calls the result-only overload of the base helper.
+            Assert.Contains(
+                files,
+                f => !f.IsExtensionsFile
+                     && f.Content.Contains("CloseItemAsync(int id)", StringComparison.Ordinal)
+                     && f.Content.Contains("PostCommandAsync<string>(", StringComparison.Ordinal));
+            Assert.Contains(
+                files,
+                f => !f.IsExtensionsFile
+                     && f.Content.Contains("ArchiveItemAsync(ArchiveItemPayload payload)", StringComparison.Ordinal));
+
+            // A composition is generated like a query.
+            Assert.Contains(
+                files,
+                f => !f.IsExtensionsFile
+                     && f.Content.Contains("GetItemAsync(int id)", StringComparison.Ordinal));
 
             // Compile EVERY emitted .cs file together via Roslyn and collect the diagnostics.
             var compilation = BuildCompilation(files);

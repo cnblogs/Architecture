@@ -53,7 +53,7 @@ src/
   MyApp.Application/             # Command/Query/Handler、领域事件处理器、Enricher
   MyApp.Infrastructure/          # DbContext、EF 配置、仓储实现、迁移
   MyApp.Bootstrapper/            # Api 与 Web 共用的 DI 组装层
-  MyApp.Api/                     # Minimal API 主机
+  MyApp.Api/                     # Minimal API 主机；Procedure/Composition（Web 层编排）定义在这里
   MyApp.Web/                     # 控制器风格主机（可选，内网后台）
   MyApp.ServiceAgent/            # 由 dotnet-cnb 生成的客户端 NuGet 包
 test/
@@ -199,6 +199,8 @@ services.AddDapperContext<AnalyticsDapperContext>()
 
 `ICommand` 自带 `bool ValidateOnly` 干跑标志。`TError` 是 `Enumeration` 子类，集中定义该聚合的业务错误码。
 
+Command/Query 的 Handler 之间不互相 `Send`。一个用例需要多个 Command/Query 时，它属于编排层（`IOrchestration`），放在 Web 层的 [Procedure 与 Composition](#编排procedure-与-composition) 里，而不是嵌套调用。
+
 ### CommandResponse 与错误码
 
 ```csharp
@@ -329,12 +331,33 @@ v1.MapCommand("articles", ([FromBody] CreateArticlePayload payload)
     => new CreateArticleCommand(payload.Title));                           // 动词由命令名推断
 v1.MapPutCommand<IssueInvoiceCommand>("invoices/{invoiceId:long}:issue");  // 显式指定动词
 v1.MapDeleteCommand<RemoveNoteCommand>("corporations/{corpId:int}/notes/{id:int}");
+v1.MapPostProcedure("invoices/{invoiceId:long}:close",
+    (long invoiceId, [FromBody] CloseInvoicePayload payload) => new CloseInvoiceProcedure(invoiceId, payload.Reason));
+v1.MapComposition<PostDetailComposition>("posts/{postId:long}/detail");  // 只读编排，GET
 ```
 
 - `MapQuery<T>(route)`：`T` 经 `[AsParameters]` 从路由/查询字符串构造；返回 null 自动 404。`MapNullableRouteParameter.Enable` 会为可空路由参数生成 `-` 占位的路由变体（如 `apps/-/instance/-/roles`）；`enableHead: true` 额外生成 HEAD 端点。
 - `MapCommand<TCommand>(route)`：按命令类型名前缀推断 HTTP 动词——`Create/Add/New` → POST，`Update/Modify/Replace/Alter` → PUT，`Delete/Remove/Clean/Clear/Purge` → DELETE，其余 PUT。可用 `MapPrefixToPost(...)` 等扩展调整前缀表。
 - `MapPostCommand` / `MapPutCommand` / `MapDeleteCommand`：显式指定动词的形式，命令从路由/查询绑定；带请求体的场景用 Delegate 形式从 `[FromBody]` Payload 构造命令。
+- `MapPostProcedure` / `MapPutProcedure` / `MapProcedure(route, handler, method)`：映射 `IProcedure`，HTTP 方法显式指定（非幂等 POST，幂等 PUT），不按名字前缀推断。
+- `MapComposition<T>(route)`：映射 `IComposition<TView>`，用法与 `MapQuery<T>` 相同。
 - 路由风格遵循 Google Cloud AIP：资源复数小写连字符（`entity-groups`）、自定义动词 camelCase 后缀（`:batchGet`、`:search`）、不适用时用 `-` 占位。
+
+### 编排：Procedure 与 Composition
+
+包：`Cnblogs.Architecture.Ddd.Cqrs.AspNetCore`（基接口 `IOrchestration` 在 `Cnblogs.Architecture.Ddd.Cqrs.Abstractions`）
+
+| 接口 | 返回 | 用途 |
+| --- | --- | --- |
+| `IProcedure` | `ProcedureResponse` | 顺序执行多个 Command，无返回体 |
+| `IProcedure<TView>` | `ProcedureResponse<TView>` | 顺序执行多个 Command/Query，全部成功时返回 `TView` |
+| `IComposition<TView>` | `TView?`（null → HTTP 404） | 把多个 Query 组合成一个返回值 |
+
+它们的 Handler 可以注入 `ISender`，Command/Query 的 Handler 不可以。Procedure 不是事务，每个 Command 各自提交，需要原子的步骤应合并成一个 Command；某个步骤失败时，该步骤的 `CommandResponse` 原样映射为 HTTP 响应。
+
+`ICqrsAgent` 也实现了 `IOrchestration`：Agent 自己就是编排器，所以 Procedure/Composition 不会暴露成 Agent 的工具，但可以用 `MapMcpTool<T>` 暴露成 MCP 工具。
+
+详见 [How-to：编排命令与查询](how-to/orchestrate-commands.md)。
 
 ### 响应与错误约定
 
@@ -373,7 +396,7 @@ dotnet cnb serviceagent generate \
   --clean
 ```
 
-生成原理与 EF 设计时工具一致：Design 包通过 HostingStartup 在应用启动时把真实端点导出为 manifest，工具再生成代码。产物三个文件：`IMyAppService.cs`（每个端点一个强类型方法，分页方法带 `pageIndex/pageSize/orderByString` 参数）、`MyAppService.cs`（继承 `CqrsServiceAgent<MyAppError>`）、`ServiceAgentExtensions.cs`（`AddMyAppService()`）。多版本 API 默认生成 `IMyAppV1Service`/`IMyAppV2Service`，`--api-version N` 可只生成指定版本。
+生成原理与 EF 设计时工具一致：Design 包通过 HostingStartup 在应用启动时把真实端点导出为 manifest，工具再生成代码。产物三个文件：`IMyAppService.cs`（每个端点一个强类型方法，分页方法带 `pageIndex/pageSize/orderByString` 参数）、`MyAppService.cs`（继承 `CqrsServiceAgent<MyAppError>`）、`ServiceAgentExtensions.cs`（`AddMyAppService()`）。多版本 API 默认生成 `IMyAppV1Service`/`IMyAppV2Service`，`--api-version N` 可只生成指定版本。`MapPostProcedure`/`MapPutProcedure`/`MapComposition` 注册的端点同样参与生成：Procedure 的方法名去掉 `Procedure` 后缀，返回 `CommandResponse<TView?, TError>`；Composition 像查询一样生成。
 
 消费方：
 
@@ -425,6 +448,8 @@ app.MapAgent<ArticlesAgent>("/agents/articles");   // POST { "prompt": "..." }
 
 标记了 `[AgentTool]` 的命令/查询会生成为 `AIFunction` 工具，AI 调用时走与 HTTP 相同的 MediatR 管道（校验/缓存/锁/Enricher照常生效）。`CqrsAgentOptions` 默认隐藏 `ValidateOnly`/`PagingParams` 等基础设施参数、分页上限 20 条；`AllowValidateOnly = true` 可把干跑参数暴露给模型。
 
+`ICqrsAgent` 实现了 `IOrchestration`：Agent 本身就是编排器，通过调用工具来编排命令与查询，因此只有 Command/Query 会暴露为它的工具。
+
 ## 任务导航
 
 | 任务 | 文档 |
@@ -432,6 +457,7 @@ app.MapAgent<ArticlesAgent>("/agents/articles");   // POST { "prompt": "..." }
 | 定义聚合根、子实体与领域事件 | [define-aggregate](how-to/define-aggregate.md) |
 | 实现一个命令（校验、ValidateOnly、错误码、锁） | [implement-command](how-to/implement-command.md) |
 | 实现查询（三件套、分页、排序、Mapster） | [implement-query](how-to/implement-query.md) |
+| 编排多个命令/查询（Procedure、Composition） | [orchestrate-commands](how-to/orchestrate-commands.md) |
 | 暴露 HTTP API（路由风格、版本、错误响应） | [expose-api](how-to/expose-api.md) |
 | 生成与使用 ServiceAgent | [setup-service-agent](how-to/setup-service-agent.md) |
 | 给查询加缓存与失效 | [cache-queries](how-to/cache-queries.md) |

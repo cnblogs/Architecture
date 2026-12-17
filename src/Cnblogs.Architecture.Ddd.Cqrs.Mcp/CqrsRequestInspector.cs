@@ -1,14 +1,15 @@
 using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
+using Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 
 namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 
 /// <summary>
-///     Detects whether a type is a CQRS Command or Query (and whether it is pageable) by inspecting its closed generic
-///     interfaces.
+///     Detects whether a type is a CQRS Command, Query or web layer orchestration (and whether it is pageable) by
+///     inspecting its closed generic interfaces.
 /// </summary>
 internal static class CqrsRequestInspector
 {
-    private static readonly Type[] QueryInterfaces =
+    private static readonly Type[] ReadonlyInterfaces =
     [
         typeof(IQuery<>),
         typeof(IListQuery<>),
@@ -16,18 +17,20 @@ internal static class CqrsRequestInspector
         typeof(IPageableQuery<>),
         typeof(IModelQuery<>),
         typeof(IPageableModelQuery<>),
+        typeof(IComposition<>)
     ];
 
     /// <summary>
-    ///     Whether <paramref name="type" /> implements an <c>IQuery&lt;T&gt;</c>-family interface.
+    ///     Whether <paramref name="type" /> only reads data: an <c>IQuery&lt;T&gt;</c>-family query or an
+    ///     <c>IComposition&lt;T&gt;</c>. Such tools are annotated as read-only.
     /// </summary>
-    public static bool IsQuery(Type type)
+    public static bool IsReadonly(Type type)
     {
         var definitions = type.GetInterfaces()
             .Where(i => i.IsGenericType)
             .Select(i => i.GetGenericTypeDefinition())
             .ToHashSet();
-        return QueryInterfaces.Any(d => definitions.Contains(d));
+        return ReadonlyInterfaces.Any(definitions.Contains);
     }
 
     /// <summary>

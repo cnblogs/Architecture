@@ -22,7 +22,7 @@ internal static class CqrsToolDispatcher
     {
         using var scope = services.CreateScope();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
-        var response = await mediator.Send(request, cancellationToken);
+        var response = await mediator.Send(request!, cancellationToken);
         return CqrsResponseMarshaler.Marshal(response);
     }
 }

@@ -17,6 +17,8 @@ public static class CqrsRouteMapper
 {
     private static readonly List<Type> QueryTypes = [typeof(IQuery<>), typeof(IListQuery<>)];
 
+    private static readonly List<Type> CompositionTypes = [typeof(IComposition<>)];
+
     private static readonly List<Type> CommandTypes = [typeof(ICommand<>), typeof(ICommand<,>)];
 
     private static readonly string[] GetAndHeadMethods = ["GET", "HEAD"];
@@ -115,71 +117,74 @@ public static class CqrsRouteMapper
         bool enableHead = false)
     {
         var (queryType, returnType) = EnsureReturnTypeIsQuery(handler);
-        var descriptor = CqrsEndpointDescriptorBuilder.Build(
-            handler,
-            "GET",
+        return MapGetRequest(
+            app,
             route,
-            true,
+            handler,
             queryType,
             returnType,
-            null,
-            enableHead,
-            mapNullableRouteParameters == MapNullableRouteParameter.Enable);
-        if (mapNullableRouteParameters is MapNullableRouteParameter.Disable)
-        {
-            return MapRoutes(queryType, returnType, route);
-        }
+            "Queries",
+            queryType.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQuery<>)),
+            mapNullableRouteParameters,
+            nullRouteParameterPattern,
+            enableHead);
+    }
 
-        if (string.IsNullOrWhiteSpace(nullRouteParameterPattern))
-        {
-            throw new ArgumentNullException(
-                nameof(nullRouteParameterPattern),
-                "argument must not be null or empty");
-        }
+    /// <summary>
+    ///     Map a composition API, using GET method. <typeparamref name="T"/> would been constructed from route and query string.
+    /// </summary>
+    /// <param name="app"><see cref="IApplicationBuilder"/></param>
+    /// <param name="route">The route template for API.</param>
+    /// <param name="mapNullableRouteParameters">Multiple routes should be mapped when for nullable route parameters.</param>
+    /// <param name="nullRouteParameterPattern">Replace route parameter with given string to represent null.</param>
+    /// <param name="enableHead">Map HEAD method for the same routes.</param>
+    /// <typeparam name="T">The type of the composition.</typeparam>
+    /// <returns></returns>
+    public static IEndpointConventionBuilder MapComposition<T>(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route,
+        MapNullableRouteParameter mapNullableRouteParameters = MapNullableRouteParameter.Disable,
+        string nullRouteParameterPattern = "-",
+        bool enableHead = false)
+    {
+        return app.MapComposition(
+            route,
+            ([AsParameters] T composition) => composition,
+            mapNullableRouteParameters,
+            nullRouteParameterPattern,
+            enableHead);
+    }
 
-        var parsedRoute = RoutePatternFactory.Parse(route);
-        var context = new NullabilityInfoContext();
-        var nullableRouteProperties = queryType.GetProperties()
-            .Where(
-                p => p.GetMethod != null
-                     && p.SetMethod != null
-                     && context.Create(p.GetMethod.ReturnParameter).ReadState == NullabilityState.Nullable)
-            .ToList();
-        var nullableRoutePattern = parsedRoute.Parameters
-            .Where(
-                x => nullableRouteProperties.Any(
-                    y => string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
-        var subsets = GetNotEmptySubsets(nullableRoutePattern);
-        foreach (var subset in subsets)
-        {
-            var newRoute = subset.Aggregate(
-                route,
-                (r, x) =>
-                {
-                    var regex = new Regex("{" + x.Name + "[^}]*?}", RegexOptions.IgnoreCase);
-                    return regex.Replace(r, nullRouteParameterPattern);
-                });
-            MapRoutes(queryType, returnType, newRoute);
-        }
-
-        return MapRoutes(queryType, returnType, route);
-
-        IEndpointConventionBuilder MapRoutes(Type query, Type queryFor, string r)
-        {
-            var endpoint = enableHead ? app.MapMethods(r, GetAndHeadMethods, handler) : app.MapGet(r, handler);
-            var builder = endpoint.AddEndpointFilter<QueryEndpointHandler>()
-                .Produces(200, queryFor)
-                .WithTags("Queries");
-            builder.WithMetadata(descriptor);
-            if (query.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQuery<>)))
-            {
-                // may be null
-                builder.Produces(404, queryFor);
-            }
-
-            return builder;
-        }
+    /// <summary>
+    ///     Map a composition API, using GET method.
+    /// </summary>
+    /// <param name="app"><see cref="ApplicationBuilder"/></param>
+    /// <param name="route">The route template.</param>
+    /// <param name="handler">The delegate that returns a <see cref="IComposition{TView}"/> instance.</param>
+    /// <param name="mapNullableRouteParameters">Multiple routes should be mapped when for nullable route parameters.</param>
+    /// <param name="nullRouteParameterPattern">Replace route parameter with given string to represent null.</param>
+    /// <param name="enableHead">Allow HEAD for the same routes.</param>
+    /// <returns></returns>
+    public static IEndpointConventionBuilder MapComposition(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route,
+        Delegate handler,
+        MapNullableRouteParameter mapNullableRouteParameters = MapNullableRouteParameter.Disable,
+        string nullRouteParameterPattern = "-",
+        bool enableHead = false)
+    {
+        var (compositionType, viewType) = EnsureReturnTypeIsComposition(handler);
+        return MapGetRequest(
+            app,
+            route,
+            handler,
+            compositionType,
+            viewType,
+            "Compositions",
+            true,
+            mapNullableRouteParameters,
+            nullRouteParameterPattern,
+            enableHead);
     }
 
     /// <summary>
@@ -363,6 +368,95 @@ public static class CqrsRouteMapper
     }
 
     /// <summary>
+    ///     Map a procedure API, using POST method and get procedure data from request body.
+    /// </summary>
+    /// <param name="app"><see cref="IEndpointRouteBuilder"/></param>
+    /// <param name="route">The route template.</param>
+    /// <typeparam name="TProcedure">The type of procedure.</typeparam>
+    /// <returns></returns>
+    public static IEndpointConventionBuilder MapPostProcedure<TProcedure>(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route)
+    {
+        return app.MapPostProcedure(route, ([FromBody] TProcedure procedure) => procedure);
+    }
+
+    /// <summary>
+    ///     Map a procedure API, using POST method. Unlike commands, the HTTP method of a procedure is not inferred
+    ///     from its name: use POST for procedures that are not idempotent, PUT for idempotent ones.
+    /// </summary>
+    /// <param name="app"><see cref="ApplicationBuilder"/></param>
+    /// <param name="route">The route template.</param>
+    /// <param name="handler">The delegate that returns an instance of <see cref="IProcedure"/> or <see cref="IProcedure{TView}"/>.</param>
+    /// <returns></returns>
+    /// <example>
+    /// <code>
+    ///     app.MapPostProcedure("orders:import", ([FromBody] ImportOrdersProcedure procedure) => procedure);
+    ///     app.MapPostProcedure("invoices/{invoiceId:long}:close", (long invoiceId, [FromBody] CloseInvoicePayload payload) => new CloseInvoiceProcedure(invoiceId, payload.Reason));
+    /// </code>
+    /// </example>
+    public static IEndpointConventionBuilder MapPostProcedure(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route,
+        Delegate handler)
+    {
+        return app.MapProcedure(route, handler, HttpMethod.Post);
+    }
+
+    /// <summary>
+    ///     Map a procedure API, using PUT method and get procedure data from request body.
+    /// </summary>
+    /// <param name="app"><see cref="IEndpointRouteBuilder"/></param>
+    /// <param name="route">The route template.</param>
+    /// <typeparam name="TProcedure">The type of procedure.</typeparam>
+    /// <returns></returns>
+    public static IEndpointConventionBuilder MapPutProcedure<TProcedure>(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route)
+    {
+        return app.MapPutProcedure(route, ([FromBody] TProcedure procedure) => procedure);
+    }
+
+    /// <summary>
+    ///     Map a procedure API, using PUT method. Use it for idempotent procedures only.
+    /// </summary>
+    /// <param name="app"><see cref="ApplicationBuilder"/></param>
+    /// <param name="route">The route template.</param>
+    /// <param name="handler">The delegate that returns an instance of <see cref="IProcedure"/> or <see cref="IProcedure{TView}"/>.</param>
+    /// <returns></returns>
+    public static IEndpointConventionBuilder MapPutProcedure(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route,
+        Delegate handler)
+    {
+        return app.MapProcedure(route, handler, HttpMethod.Put);
+    }
+
+    /// <summary>
+    ///     Map a procedure API with the given HTTP method: POST for procedures that are not idempotent, PUT for idempotent ones.
+    /// </summary>
+    /// <param name="app"><see cref="IEndpointRouteBuilder"/></param>
+    /// <param name="route">The route template.</param>
+    /// <param name="handler">The delegate that returns an instance of <see cref="IProcedure"/> or <see cref="IProcedure{TView}"/>.</param>
+    /// <param name="method">The HTTP method.</param>
+    /// <returns></returns>
+    public static IEndpointConventionBuilder MapProcedure(
+        this IEndpointRouteBuilder app,
+        [StringSyntax("Route")] string route,
+        Delegate handler,
+        HttpMethod method)
+    {
+        var (procedureType, responseType) = EnsureReturnTypeIsProcedure(handler);
+        var httpMethod = method.Method.ToUpperInvariant();
+        var builder = app.MapMethods(route, [httpMethod], handler)
+            .AddEndpointFilter<CommandEndpointHandler>()
+            .AddProcedureOpenApiDescriptions(procedureType, responseType);
+        builder.WithMetadata(
+            CqrsEndpointDescriptorBuilder.Build(handler, httpMethod, route, false, procedureType, responseType, null));
+        return builder;
+    }
+
+    /// <summary>
     ///     Map prefix to POST method for further MapCommand() calls.
     /// </summary>
     /// <param name="app"><see cref="IEndpointRouteBuilder"/></param>
@@ -453,7 +547,144 @@ public static class CqrsRouteMapper
         return (returnType, genericParams[0], genericParams[1]!);
     }
 
-    private static (Type, Type) EnsureReturnTypeIsQuery(Delegate handler)
+    /// <summary>
+    ///     The implementation shared by <c>MapQuery</c> and <c>MapComposition</c>: a GET endpoint whose request is
+    ///     returned by the handler delegate and sent through <see cref="QueryEndpointHandler"/>.
+    /// </summary>
+    private static IEndpointConventionBuilder MapGetRequest(
+        IEndpointRouteBuilder app,
+        string route,
+        Delegate handler,
+        Type requestType,
+        Type responseType,
+        string tag,
+        bool mayReturnNull,
+        MapNullableRouteParameter mapNullableRouteParameters,
+        string nullRouteParameterPattern,
+        bool enableHead)
+    {
+        var descriptor = CqrsEndpointDescriptorBuilder.Build(
+            handler,
+            "GET",
+            route,
+            true,
+            requestType,
+            responseType,
+            null,
+            enableHead,
+            mapNullableRouteParameters == MapNullableRouteParameter.Enable);
+        if (mapNullableRouteParameters is MapNullableRouteParameter.Disable)
+        {
+            return MapRoutes(route);
+        }
+
+        if (string.IsNullOrWhiteSpace(nullRouteParameterPattern))
+        {
+            throw new ArgumentNullException(
+                nameof(nullRouteParameterPattern),
+                "argument must not be null or empty");
+        }
+
+        var parsedRoute = RoutePatternFactory.Parse(route);
+        var context = new NullabilityInfoContext();
+        var nullableRouteProperties = requestType.GetProperties()
+            .Where(
+                p => p.GetMethod != null
+                     && p.SetMethod != null
+                     && context.Create(p.GetMethod.ReturnParameter).ReadState == NullabilityState.Nullable)
+            .ToList();
+        var nullableRoutePattern = parsedRoute.Parameters
+            .Where(
+                x => nullableRouteProperties.Any(
+                    y => string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        var subsets = GetNotEmptySubsets(nullableRoutePattern);
+        foreach (var subset in subsets)
+        {
+            var newRoute = subset.Aggregate(
+                route,
+                (r, x) =>
+                {
+                    var regex = new Regex("{" + x.Name + "[^}]*}", RegexOptions.IgnoreCase);
+                    return regex.Replace(r, nullRouteParameterPattern);
+                });
+            MapRoutes(newRoute);
+        }
+
+        return MapRoutes(route);
+
+        IEndpointConventionBuilder MapRoutes(string r)
+        {
+            var endpoint = enableHead ? app.MapMethods(r, GetAndHeadMethods, handler) : app.MapGet(r, handler);
+            var builder = endpoint.AddEndpointFilter<QueryEndpointHandler>()
+                .Produces(200, responseType)
+                .WithTags(tag);
+            builder.WithMetadata(descriptor);
+            if (mayReturnNull)
+            {
+                builder.Produces(404, responseType);
+            }
+
+            return builder;
+        }
+    }
+
+    private static (Type RequestType, Type ViewType) EnsureReturnTypeIsQuery(Delegate handler)
+    {
+        var (requestType, requestInterface) = EnsureReturnType(
+            handler,
+            QueryTypes,
+            "handler does not return query, check if delegate returns type that implements IQuery<>");
+        return (requestType, requestInterface.GetGenericArguments()[0]);
+    }
+
+    private static (Type RequestType, Type ViewType) EnsureReturnTypeIsComposition(Delegate handler)
+    {
+        var (requestType, requestInterface) = EnsureReturnType(
+            handler,
+            CompositionTypes,
+            "handler does not return composition, check if delegate returns type that implements IComposition<>");
+        return (requestType, requestInterface.GetGenericArguments()[0]);
+    }
+
+    private static (Type RequestType, Type RequestInterface) EnsureReturnType(
+        Delegate handler,
+        List<Type> requestTypes,
+        string errorMessage)
+    {
+        var requestType = GetRequestReturnType(handler);
+        var requestInterface = requestType.GetInterfaces()
+            .Where(x => x.IsGenericType)
+            .FirstOrDefault(x => requestTypes.Contains(x.GetGenericTypeDefinition()));
+        if (requestInterface == null)
+        {
+            throw new ArgumentException(errorMessage);
+        }
+
+        return (requestType, requestInterface);
+    }
+
+    private static (Type ProcedureType, Type? ViewType) EnsureReturnTypeIsProcedure(Delegate handler)
+    {
+        var procedureType = GetRequestReturnType(handler);
+        var procedureInterface = procedureType.GetInterfaces()
+            .Where(x => x.IsGenericType)
+            .FirstOrDefault(x => x.GetGenericTypeDefinition() == typeof(IProcedure<>));
+        if (procedureInterface != null)
+        {
+            return (procedureType, procedureInterface.GetGenericArguments()[0]);
+        }
+
+        if (typeof(IProcedure).IsAssignableFrom(procedureType))
+        {
+            return (procedureType, null);
+        }
+
+        throw new ArgumentException(
+            "handler does not return procedure, check if delegate returns type that implements IProcedure or IProcedure<>");
+    }
+
+    private static Type GetRequestReturnType(Delegate handler)
     {
         var returnType = handler.Method.ReturnType;
         if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>))
@@ -461,15 +692,7 @@ public static class CqrsRouteMapper
             returnType = returnType.GenericTypeArguments.First();
         }
 
-        var queryInterface = returnType.GetInterfaces().Where(x => x.IsGenericType)
-            .FirstOrDefault(x => QueryTypes.Contains(x.GetGenericTypeDefinition()));
-        if (queryInterface == null)
-        {
-            throw new ArgumentException(
-                "handler does not return query, check if delegate returns type that implements IQuery<>");
-        }
-
-        return (returnType, queryInterface.GenericTypeArguments[0]);
+        return returnType;
     }
 
     private static List<T[]> GetNotEmptySubsets<T>(ICollection<T> items)
@@ -499,6 +722,23 @@ public static class CqrsRouteMapper
             .Produces(400, commandResponseType)
             .WithTags("Commands");
         if (commandType.GetInterfaces().Any(i => i == typeof(ILockableRequest)))
+        {
+            builder.Produces(429);
+        }
+
+        return builder;
+    }
+
+    private static RouteHandlerBuilder AddProcedureOpenApiDescriptions(
+        this RouteHandlerBuilder builder,
+        Type procedureType,
+        Type? viewType)
+    {
+        // The error body is the response of the failed step, which differs per procedure, so it is not described here.
+        builder.Produces(200, viewType is null ? typeof(ProcedureResponse) : typeof(ProcedureResponse<>).MakeGenericType(viewType))
+            .Produces(400)
+            .WithTags("Procedures");
+        if (procedureType.GetInterfaces().Any(i => i == typeof(ILockableRequest)))
         {
             builder.Produces(429);
         }

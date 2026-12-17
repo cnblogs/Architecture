@@ -58,16 +58,43 @@ public class ApiControllerBase : ControllerBase
         return HandleCommandResponse((CommandResponse<TError>)response);
     }
 
+    /// <summary>
+    ///     Handle procedure response and return 204 if success, 400 if error. When a step failed, the response of that
+    ///     step is mapped the same way as a failed command.
+    /// </summary>
+    /// <param name="response">The procedure response.</param>
+    /// <returns><see cref="IActionResult"/></returns>
+    protected IActionResult HandleProcedureResponse(ProcedureResponse response)
+    {
+        if (response.IsSuccess())
+        {
+            return NoContent();
+        }
+
+        return HandleErrorProcedureResponse(response.Failure ?? response);
+    }
+
+    /// <summary>
+    ///     Handle procedure response and return 200 if success, 400 if error. When a step failed, the response of that
+    ///     step is mapped the same way as a failed command.
+    /// </summary>
+    /// <param name="response">The procedure response.</param>
+    /// <typeparam name="TResponse">The response type when success.</typeparam>
+    /// <returns><see cref="IActionResult"/></returns>
+    protected IActionResult HandleProcedureResponse<TResponse>(ProcedureResponse<TResponse> response)
+    {
+        if (response.IsSuccess())
+        {
+            return Request.Headers.CqrsVersion() > 1 ? new CqrsObjectResult(response) : Ok(response.Response);
+        }
+
+        return HandleErrorProcedureResponse(response.Failure ?? response);
+    }
+
     private IActionResult HandleErrorCommandResponse<TError>(CommandResponse<TError> response)
         where TError : Enumeration
     {
-        var errorResponseType = CqrsHttpOptions.CommandErrorResponseType;
-        if (Request.Headers.Accept.Contains("application/cqrs") || Request.Headers.CqrsVersion() > 1)
-        {
-            errorResponseType = ErrorResponseType.Cqrs;
-        }
-
-        return errorResponseType switch
+        return GetErrorResponseType() switch
         {
             ErrorResponseType.PlainText => MapErrorCommandResponseToPlainText(response),
             ErrorResponseType.ProblemDetails => MapErrorCommandResponseToProblemDetails(response),
@@ -76,6 +103,30 @@ public class ApiControllerBase : ControllerBase
             _ => throw new ArgumentOutOfRangeException(
                 $"Unsupported CommandErrorResponseType: {CqrsHttpOptions.CommandErrorResponseType}")
         };
+    }
+
+    private IActionResult HandleErrorProcedureResponse(CommandResponse response)
+    {
+        return GetErrorResponseType() switch
+        {
+            ErrorResponseType.PlainText => MapErrorCommandResponseToPlainText(response),
+            ErrorResponseType.ProblemDetails => MapErrorCommandResponseToProblemDetails(response),
+            ErrorResponseType.Cqrs => MapErrorCommandResponseToCqrsResponse(response),
+            ErrorResponseType.Custom => CustomErrorProcedureResponseMap(response),
+            _ => throw new ArgumentOutOfRangeException(
+                $"Unsupported CommandErrorResponseType: {CqrsHttpOptions.CommandErrorResponseType}")
+        };
+    }
+
+    private ErrorResponseType GetErrorResponseType()
+    {
+        var errorResponseType = CqrsHttpOptions.CommandErrorResponseType;
+        if (Request.Headers.Accept.Contains("application/cqrs") || Request.Headers.CqrsVersion() > 1)
+        {
+            errorResponseType = ErrorResponseType.Cqrs;
+        }
+
+        return errorResponseType;
     }
 
     /// <summary>
@@ -97,8 +148,24 @@ public class ApiControllerBase : ControllerBase
         return MapErrorCommandResponseToPlainText(response);
     }
 
-    private IActionResult MapErrorCommandResponseToCqrsResponse<TError>(CommandResponse<TError> response)
-        where TError : Enumeration
+    /// <summary>
+    ///     Provides custom map logic that mapping the failed step of a procedure to <see cref="IActionResult"/> when <see cref="CqrsHttpOptions.CommandErrorResponseType"/> is <see cref="ErrorResponseType.Custom"/>.
+    ///     The <c>CqrsHttpOptions.CustomCommandErrorResponseMapper</c> will be used as default implementation if configured. PlainText mapper will be used as the final fallback.
+    /// </summary>
+    /// <param name="response">The response of the failed step, in error state.</param>
+    /// <returns></returns>
+    protected virtual IActionResult CustomErrorProcedureResponseMap(CommandResponse response)
+    {
+        if (CqrsHttpOptions.CustomCommandErrorResponseMapper != null)
+        {
+            var result = CqrsHttpOptions.CustomCommandErrorResponseMapper.Invoke(response, HttpContext);
+            return new HttpActionResult(result);
+        }
+
+        return MapErrorCommandResponseToPlainText(response);
+    }
+
+    private IActionResult MapErrorCommandResponseToCqrsResponse(CommandResponse response)
     {
         if (response is { IsConcurrentError: true, LockAcquired: false })
         {
@@ -108,8 +175,7 @@ public class ApiControllerBase : ControllerBase
         return BadRequest(response);
     }
 
-    private IActionResult MapErrorCommandResponseToProblemDetails<TError>(CommandResponse<TError> response)
-        where TError : Enumeration
+    private IActionResult MapErrorCommandResponseToProblemDetails(CommandResponse response)
     {
         if (response.IsValidationError)
         {
@@ -133,8 +199,7 @@ public class ApiControllerBase : ControllerBase
         return Problem(response.GetErrorMessage(), null, 400, "Execution failed");
     }
 
-    private IActionResult MapErrorCommandResponseToPlainText<TError>(CommandResponse<TError> response)
-        where TError : Enumeration
+    private IActionResult MapErrorCommandResponseToPlainText(CommandResponse response)
     {
         if (response.IsValidationError)
         {
@@ -146,7 +211,7 @@ public class ApiControllerBase : ControllerBase
             return StatusCode(429);
         }
 
-        return BadRequest(response.ErrorCode?.Name ?? response.ErrorMessage);
+        return BadRequest(response.GetErrorMessage());
     }
 
     private static IActionResult BadRequest(string text)

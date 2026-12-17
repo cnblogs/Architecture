@@ -29,7 +29,7 @@ public sealed class CqrsMcpToolGroup
     ///     <c>"{Prefix}_{name}"</c>. The tool's schema is flattened from the request record's constructor parameters;
     ///     CQRS infrastructure parameters are hidden. See the record overload of <c>MapMcpTool</c> for details.
     /// </summary>
-    /// <typeparam name="TRequest">The Command/Query type.</typeparam>
+    /// <typeparam name="TRequest">The Command/Query type, or a Procedure/Composition.</typeparam>
     /// <param name="name">The tool name inside the group.</param>
     /// <param name="description">The tool description shown to the model.</param>
     /// <param name="configure">Optional fine-tuning of the tool (title, hints, metadata).</param>
@@ -42,7 +42,7 @@ public sealed class CqrsMcpToolGroup
     ///     registered services and <c>CancellationToken</c> parameters are injected by the framework and hidden from the
     ///     schema. See <c>MapMcpTool</c> for details.
     /// </summary>
-    /// <typeparam name="TRequest">The Command/Query type returned by the factory.</typeparam>
+    /// <typeparam name="TRequest">The Command/Query/Procedure/Composition type returned by the factory.</typeparam>
     /// <param name="name">The tool name inside the group.</param>
     /// <param name="factory">Builds the request from tool arguments.</param>
     /// <param name="description">The tool description shown to the model.</param>
@@ -97,7 +97,7 @@ public sealed class CqrsMcpToolGroup
         {
             Name = fullName,
             Description = description,
-            ReadOnly = CqrsRequestInspector.IsQuery(typeof(TRequest)),
+            ReadOnly = CqrsRequestInspector.IsReadonly(typeof(TRequest)),
         };
         configure?.Invoke(options);
         var function = new CqrsDelegateToolFunction<TRequest>(factory, fullName, description ?? string.Empty, ApplicationServices);

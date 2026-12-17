@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -17,10 +16,10 @@ namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 /// </summary>
 internal static class CqrsToolRequestBinder<TRequest>
 {
-    private static readonly XmlDocumentationProvider XmlDocumentation = new();
-
     /// <summary>The maximum <c>pageSize</c> the model may request, to bound token cost.</summary>
     public const int MaxPageSize = 20;
+
+    private static readonly XmlDocumentationProvider XmlDocumentation = new();
 
     static CqrsToolRequestBinder()
     {

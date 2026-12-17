@@ -1,11 +1,13 @@
 using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
+using Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 
 namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 
 /// <summary>
 ///     Marshals an <c>IMediator</c> response into an LLM-consumable result, mirroring the branching in
 ///     <c>CommandEndpointHandler</c>/<c>QueryEndpointHandler</c>: successful commands become <c>"ok"</c> (or their view),
-///     missing results become <c>"not found"</c>, and errors become structured objects the model can act on.
+///     missing results become <c>"not found"</c>, and errors become structured objects the model can act on. When a step of
+///     a procedure failed, the response of that step is marshalled instead of the procedure's own response.
 /// </summary>
 internal static class CqrsResponseMarshaler
 {
@@ -19,6 +21,11 @@ internal static class CqrsResponseMarshaler
         if (response is null)
         {
             return "not found";
+        }
+
+        if (response is ProcedureResponse { Failure: not null } procedure)
+        {
+            response = procedure.Failure;
         }
 
         if (response is CommandResponse command)

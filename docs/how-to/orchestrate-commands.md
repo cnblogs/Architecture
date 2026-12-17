@@ -1,0 +1,153 @@
+# How-to：编排命令与查询（Procedure 与 Composition）
+
+**场景**：一个用例需要顺序执行多个 Command，或者把多个 Query 组合成一个返回值。Command/Query 的 Handler 之间不允许互相 `Send`，这类编排属于 Web 层，用 `IProcedure` 和 `IComposition` 表达。
+
+## 1. 层级
+
+```
+入口：HTTP 端点 / MCP 工具 / 事件订阅
+  │
+编排层（IOrchestration）：Procedure、Composition、领域事件处理器、AI Agent   ← 可以 Send Command/Query
+  │
+叶子：Command / Query（一个 CommandHandler 就是一个事务）
+```
+
+`IOrchestration` 是 `Cnblogs.Architecture.Ddd.Cqrs.Abstractions` 里的标记接口，标明“位于 Command/Query 之上，可以编排它们”。`IProcedure` / `IComposition` 定义在 `Cnblogs.Architecture.Ddd.Cqrs.AspNetCore` 包里，Application 层不引用这个包，所以 Command/Query 在编译期就调不到它们。
+
+规则归结为三条：
+
+1. `ICommandHandler` / `IQueryHandler` 的实现不注入 `ISender`。
+2. `IOrchestration` 的实现（Procedure、Composition）、事件处理器、MCP 工具可以 `Send` Command/Query。
+3. 编排类型之间不互相调用。
+
+“想在 Handler 里 `Send` 另一个请求”的背后通常是三种不同的动机，归宿各不相同：
+
+| 动机 | 归宿 |
+| --- | --- |
+| 复用一段校验或查询条件 | 下沉：聚合方法、领域服务、仓储或扩展方法 |
+| 多步流程 | 上移：Procedure（写）/ Composition（读） |
+| 事后反应（清缓存、发通知） | 领域事件 + `IDomainEventHandler` |
+
+## 2. Procedure：Web 层的 Command 替代
+
+```csharp
+// MyApp.Api/Procedures/CloseInvoiceProcedure.cs
+public record CloseInvoiceProcedure(long InvoiceId, string? Reason, bool ValidateOnly = false)
+    : IProcedure<InvoiceDto>;
+
+// MyApp.Api/Procedures/CloseInvoiceProcedureHandler.cs
+public sealed class CloseInvoiceProcedureHandler(ISender sender)
+    : IProcedureHandler<CloseInvoiceProcedure, InvoiceDto>
+{
+    /// <inheritdoc />
+    public async Task<ProcedureResponse<InvoiceDto>> Handle(
+        CloseInvoiceProcedure request,
+        CancellationToken cancellationToken)
+    {
+        var closed = await sender.Send(
+            new CloseInvoiceCommand(request.InvoiceId, request.ValidateOnly),
+            cancellationToken);
+        if (closed.IsSuccess() == false)
+        {
+            return ProcedureResponse<InvoiceDto>.Fail(closed, nameof(CloseInvoiceCommand));
+        }
+
+        var notified = await sender.Send(
+            new SendInvoiceClosedNoticeCommand(request.InvoiceId, request.ValidateOnly),
+            cancellationToken);
+        if (notified.IsSuccess() == false)
+        {
+            return ProcedureResponse<InvoiceDto>.Fail(notified, nameof(SendInvoiceClosedNoticeCommand));
+        }
+
+        if (request.ValidateOnly)
+        {
+            return ProcedureResponse<InvoiceDto>.Success();
+        }
+
+        var invoice = await sender.Send(new GetInvoiceQuery(request.InvoiceId), cancellationToken);
+        return ProcedureResponse<InvoiceDto>.Success(invoice);
+    }
+}
+```
+
+- `IProcedure` 没有返回体，响应是 `ProcedureResponse`；`IProcedure<TView>` 的响应是 `ProcedureResponse<TView>`。
+- 注入 `ISender` 而不是 `IMediator`，编排只需要 `Send`。
+- 步骤失败时用 `ProcedureResponse.Fail(步骤的响应, 步骤名)` 返回，HTTP 响应与直接调用该命令失败时完全一致：400 校验错误、429 并发、带 `ErrorCode` 的 Cqrs 错误体，自定义 mapper 收到的也是该步骤的响应。Procedure 自身不声明 `TError`。
+- `ValidateOnly` 按约定声明为最后一个参数，并透传给每个命令，干跑才有意义。
+- **Procedure 不是事务**，每个 Command 各自提交。需要原子的步骤应该合并成一个 Command，在它的 Handler 里用 `IUnitOfWork` 的 `Add/Update/Delete` 加一次 `SaveEntitiesAsync`。降低部分失败影响的手段：先把所有步骤干跑一遍再执行，把最不可逆的步骤放在最后，让命令尽量幂等。
+- 锁不重入：Procedure 实现 `ILockableRequest` 时，内层命令不要再对同一个 key 加锁，否则内层会拿到 429。
+- 不要并行 `Send`：步骤共享同一个 scoped `DbContext`。
+
+映射端点：
+
+```csharp
+v1.MapPostProcedure<ImportOrdersProcedure>("orders:import");                        // 请求体绑定
+v1.MapPutProcedure<AssignReviewerProcedure>("posts/{postId:long}:assignReviewer");  // 幂等
+v1.MapPostProcedure("invoices/{invoiceId:long}:close",                              // 路由 + 请求体
+    (long invoiceId, [FromBody] CloseInvoicePayload payload) => new CloseInvoiceProcedure(invoiceId, payload.Reason));
+```
+
+- HTTP 方法显式指定：非幂等用 `POST`，幂等用 `PUT`，不按名字前缀推断。其它动词用 `MapProcedure(route, handler, method)`。
+- 控制器里用 `HandleProcedureResponse(response)`，语义与 `HandleCommandResponse` 一致。
+
+## 3. Composition：Web 层的只读编排
+
+```csharp
+public record GetPostDetailComposition(long PostId) : IComposition<PostDetailDto>;
+
+public sealed class GetPostDetailCompositionHandler(ISender sender, IUserService users)
+    : ICompositionHandler<GetPostDetailComposition, PostDetailDto>
+{
+    /// <inheritdoc />
+    public async Task<PostDetailDto?> Handle(GetPostDetailComposition request, CancellationToken cancellationToken)
+    {
+        var post = await sender.Send(new GetPostQuery(request.PostId), cancellationToken);
+        if (post is null)
+        {
+            return null;
+        }
+
+        var author = await users.GetUserAsync(post.AuthorId, cancellationToken);
+        return new PostDetailDto(post, author);
+    }
+}
+
+v1.MapComposition<GetPostDetailComposition>("posts/{postId:long}/detail");
+```
+
+- 响应直接是 `TView`：没有 `TError`，不做校验，返回 `null` 时是 404，与 `IQuery<TView>` 一致。列表形态的组合返回空集合，不要返回 `null`。
+- `MapComposition<T>` 的用法与 `MapQuery<T>` 相同：`[AsParameters]` 绑定，支持 `MapNullableRouteParameter.Enable` 和 `enableHead`。
+- 它继承了 `IEnrichableRequest`，Enricher 照常生效；也可以实现 `ICachableRequest`。组合要调用多个数据源，是最值得加缓存的一类请求。
+
+## 4. MCP 工具与 Agent
+
+```csharp
+var invoices = app.MapMcpToolGroup("invoices");
+invoices.MapMcpTool("close", (long id, string? reason = null) => new CloseInvoiceProcedure(id, reason), "Close an invoice.");
+invoices.MapMcpTool<GetPostDetailComposition>("detail");
+```
+
+- `MapMcpTool<T>` 对 Procedure 和 Composition 同样可用。步骤失败时报告的是该步骤的错误，Composition 工具标注为只读。
+- Agent 自己就是编排器（`ICqrsAgent` 实现了 `IOrchestration`），由模型决定调用哪些工具，所以 Procedure 和 Composition 不会暴露成 Agent 的工具。
+
+## 5. ServiceAgent
+
+Procedure 端点生成的方法去掉 `Procedure` 后缀，返回 `CommandResponse<TView?, TError>`，错误码来自失败的那个 Command；Composition 端点像查询一样生成。详见 [setup-service-agent](setup-service-agent.md)。
+
+## 6. 单元测试
+
+Procedure 的 Handler 直接 `new` 出来，用 `Substitute.For<ISender>()` 按请求类型配置返回值：
+
+```csharp
+var sender = Substitute.For<ISender>();
+sender.Send(Arg.Any<CloseInvoiceCommand>(), Arg.Any<CancellationToken>())
+    .Returns(CommandResponse<InvoiceError>.Fail(InvoiceError.InvalidStatus));
+var handler = new CloseInvoiceProcedureHandler(sender);
+
+var response = await handler.Handle(new CloseInvoiceProcedure(1), CancellationToken.None);
+
+Assert.False(response.IsSuccess());
+Assert.Equal(InvoiceError.InvalidStatus,
+    Assert.IsType<CommandResponse<InvoiceError>>(response.Failure).ErrorCode);
+```

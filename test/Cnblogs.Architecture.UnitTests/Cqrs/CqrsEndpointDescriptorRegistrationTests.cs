@@ -76,6 +76,57 @@ public class CqrsEndpointDescriptorRegistrationTests
     }
 
     [Fact]
+    public async Task MapProcedureAndComposition_AttachDescriptorWithCorrectHttpMethodAsync()
+    {
+        // Arrange
+        var builder = WebApplication.CreateBuilder();
+        var app = builder.Build();
+
+        // Act
+        app.MapPostProcedure<CqrsEndpointDescriptorBuilderTests.CloseItemProcedure>("items/{id:int}:close");
+        app.MapPutProcedure<CqrsEndpointDescriptorBuilderTests.ArchiveItemProcedure>("items/{id:int}:archive");
+        app.MapComposition<CqrsEndpointDescriptorBuilderTests.GetItemComposition>("items/{id:int}");
+
+        await app.StartAsync();
+        try
+        {
+            var dataSource = app.Services.GetRequiredService<EndpointDataSource>();
+
+            // Assert — a procedure is exported like a command, but without an error type of its own.
+            var procedureDescriptor = SingleDescriptor(
+                dataSource,
+                typeof(CqrsEndpointDescriptorBuilderTests.CloseItemProcedure));
+            Assert.Equal("POST", procedureDescriptor.HttpMethod);
+            Assert.False(procedureDescriptor.IsQuery);
+            Assert.Equal(typeof(string), procedureDescriptor.ResponseType);
+            Assert.Equal(ResponseShape.Item, procedureDescriptor.ResponseShape);
+            Assert.Null(procedureDescriptor.ErrorType);
+            Assert.Equal(typeof(CqrsEndpointDescriptorBuilderTests.CloseItemProcedure), procedureDescriptor.PayloadType);
+
+            // Assert — a procedure without a view has no response type.
+            var noViewDescriptor = SingleDescriptor(
+                dataSource,
+                typeof(CqrsEndpointDescriptorBuilderTests.ArchiveItemProcedure));
+            Assert.Equal("PUT", noViewDescriptor.HttpMethod);
+            Assert.Null(noViewDescriptor.ResponseType);
+            Assert.Equal(ResponseShape.None, noViewDescriptor.ResponseShape);
+
+            // Assert — a composition is exported like a query.
+            var compositionDescriptor = SingleDescriptor(
+                dataSource,
+                typeof(CqrsEndpointDescriptorBuilderTests.GetItemComposition));
+            Assert.Equal("GET", compositionDescriptor.HttpMethod);
+            Assert.True(compositionDescriptor.IsQuery);
+            Assert.Equal(typeof(string), compositionDescriptor.ResponseType);
+            Assert.Equal(ResponseShape.Item, compositionDescriptor.ResponseShape);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
     public async Task MapQueryWithNullableRouteExpansion_PopulatesDescriptorAndSharesInstanceAsync()
     {
         // Arrange — SingleQuery has two nullable route parameters (AppId, StringId), so enabling nullable

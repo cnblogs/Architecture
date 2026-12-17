@@ -66,6 +66,8 @@ Endpoint shapes handled:
   (`ListPagedItemsAsync<T>` with `pageIndex` / `pageSize` / `orderByString`), and `HEAD` companions
   (`Has{X}Async` via `HasItemAsync`).
 - Commands: `POST` / `PUT` / `DELETE`, with or without a body payload and with or without a result.
+- Procedures and compositions (`MapPostProcedure` / `MapPutProcedure` / `MapComposition`): generated like commands
+  and queries respectively, with the `Procedure` / `Composition` suffix dropped from the method name.
 - Delegate-form endpoints where the wire payload differs from the command.
 - Command-as-body payloads: when the generic `MapPostCommand<T>` / `MapPutCommand<T>` form is used (so the command
   itself is the request body), the generator emits a payload POCO (e.g. `CreateBlogCommand` → `CreateBlogPayload`)

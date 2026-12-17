@@ -83,24 +83,24 @@ services.AddCqrs(/*...*/)
 
 需要完整错误结构（含 `ErrorCode`）的客户端，发送 `Accept: application/cqrs` 头即可拿到 `CommandResponse` JSON 信封——ServiceAgent 默认就这么做。更复杂的定制用 `UseCustomCommandErrorResponseMapper(...)`。
 
-## 编排：端点/Controller 是合法位置
+## 编排：Procedure 与 Composition
 
-一个 HTTP 请求需要先查询再发多个命令时，在端点 delegate（或 Controller 动作）里编排，不要在 Handler 里嵌套 `mediator.Send`：
+一个 HTTP 请求需要先查询再发多个命令时，定义 Web 层的 `IProcedure`（只读的组合用 `IComposition`），不要在 Handler 里嵌套 `mediator.Send`，也不必把编排写进端点委托：
 
 ```csharp
-v1.MapPost("orders/{orderId:long}:resync",
-    async (long orderId, IMediator mediator, CancellationToken ct) =>
-    {
-        var order = await mediator.Send(new GetOrderQuery(orderId), ct);
-        if (order is null)
-            return Results.NotFound();
-        return await mediator.Send(new ResyncOrderCommand(orderId), ct) is { IsSuccess: true }
-            ? Results.Ok()
-            : Results.BadRequest();
-    });
+v1.MapPostProcedure("invoices/{invoiceId:long}:close",
+    (long invoiceId, [FromBody] CloseInvoicePayload payload) => new CloseInvoiceProcedure(invoiceId, payload.Reason));
+v1.MapPostProcedure<ImportOrdersProcedure>("orders:import");                // 请求体绑定
+v1.MapComposition<PostDetailComposition>("posts/{postId:long}/detail");   // GET，只读组合
 ```
 
-## 控制器风格 - 需要复杂编排时可用
+- Procedure 的 HTTP 方法显式指定：非幂等用 `MapPostProcedure`，幂等用 `MapPutProcedure`，其它动词用 `MapProcedure(route, handler, method)`。
+- 某个步骤失败时，该步骤的 `CommandResponse` 原样映射为 HTTP 响应，四种错误响应格式和自定义 mapper 的行为与命令一致。
+- `MapComposition<T>` 的用法与 `MapQuery<T>` 相同。
+
+详见 [How-to：编排命令与查询](orchestrate-commands.md)。
+
+## 控制器风格
 
 ```csharp
 [ApiController]
@@ -113,4 +113,4 @@ public class InvoiceController(IMediator mediator) : ApiControllerBase
 }
 ```
 
-`ApiControllerBase.HandleCommandResponse` 提供与 Minimal API 一致的 200/204/400 语义；`AddControllers().AddCqrsModelBinderProvider()` 让控制器动作也能绑定 `PagingParams`。
+`ApiControllerBase.HandleCommandResponse` 提供与 Minimal API 一致的 200/204/400 语义，Procedure 用 `HandleProcedureResponse`；`AddControllers().AddCqrsModelBinderProvider()` 让控制器动作也能绑定 `PagingParams`。

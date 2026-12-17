@@ -104,6 +104,18 @@ public abstract class CqrsServiceAgent<TError>
     }
 
     /// <summary>
+    ///     Execute a command with POST method and return the response body.
+    /// </summary>
+    /// <param name="url">The route of the API.</param>
+    /// <typeparam name="TResponse">The type of response body.</typeparam>
+    /// <returns>The response body.</returns>
+    public async Task<CommandResponse<TResponse, TError>> PostCommandAsync<TResponse>(string url)
+    {
+        var response = await HttpClient.PostAsync(url, new StringContent(string.Empty));
+        return await HandleCommandResponseAsync<TResponse>(response);
+    }
+
+    /// <summary>
     ///     Execute a command with PUT method and payload.
     /// </summary>
     /// <param name="url">The route of API.</param>
@@ -139,6 +151,18 @@ public abstract class CqrsServiceAgent<TError>
         TPayload payload)
     {
         var response = await HttpClient.PutAsJsonAsync(url, payload);
+        return await HandleCommandResponseAsync<TResponse>(response);
+    }
+
+    /// <summary>
+    ///     Execute a command with PUT method and return the response body.
+    /// </summary>
+    /// <param name="url">The route of the API.</param>
+    /// <typeparam name="TResponse">The type of response body.</typeparam>
+    /// <returns>The response body.</returns>
+    public async Task<CommandResponse<TResponse, TError>> PutCommandAsync<TResponse>(string url)
+    {
+        var response = await HttpClient.PutAsync(url, new StringContent(string.Empty));
         return await HandleCommandResponseAsync<TResponse>(response);
     }
 

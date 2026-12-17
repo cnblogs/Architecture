@@ -741,44 +741,27 @@ internal sealed class ServiceAgentEmitter
 
         switch (verb)
         {
-            case "POST":
+            case "POST" or "PUT":
+                var call = verb == "POST" ? "PostCommandAsync" : "PutCommandAsync";
                 if (hasResult && bodyParam is not null)
                 {
                     return ("Task<CommandResponse<" + view + ", (error)>>",
-                        "PostCommandAsync<" + view + ", " + payloadType + ">(" + url + ", payload)", null);
+                        call + "<" + view + ", " + payloadType + ">(" + url + ", payload)", null);
                 }
 
                 if (!hasResult && bodyParam is not null)
                 {
                     return ("Task<CommandResponse<(error)>>",
-                        "PostCommandAsync<" + payloadType + ">(" + url + ", payload)", null);
+                        call + "<" + payloadType + ">(" + url + ", payload)", null);
                 }
 
-                if (!hasResult && bodyParam is null)
+                if (hasResult)
                 {
-                    return ("Task<CommandResponse<(error)>>", "PostCommandAsync(" + url + ")", null);
+                    // A result without a payload, e.g. a procedure mapped as POST /invoices/{id}:close.
+                    return ("Task<CommandResponse<" + view + ", (error)>>", call + "<" + view + ">(" + url + ")", null);
                 }
 
-                return (string.Empty, string.Empty, "POST command with a result requires a body payload");
-            case "PUT":
-                if (hasResult && bodyParam is not null)
-                {
-                    return ("Task<CommandResponse<" + view + ", (error)>>",
-                        "PutCommandAsync<" + view + ", " + payloadType + ">(" + url + ", payload)", null);
-                }
-
-                if (!hasResult && bodyParam is not null)
-                {
-                    return ("Task<CommandResponse<(error)>>",
-                        "PutCommandAsync<" + payloadType + ">(" + url + ", payload)", null);
-                }
-
-                if (!hasResult && bodyParam is null)
-                {
-                    return ("Task<CommandResponse<(error)>>", "PutCommandAsync(" + url + ")", null);
-                }
-
-                return (string.Empty, string.Empty, "PUT command with a result requires a body payload");
+                return ("Task<CommandResponse<(error)>>", call + "(" + url + ")", null);
             case "DELETE":
                 if (bodyParam is not null)
                 {
@@ -897,6 +880,14 @@ internal sealed class ServiceAgentEmitter
         else if (name.EndsWith("Command", StringComparison.Ordinal))
         {
             name = name.Substring(0, name.Length - "Command".Length);
+        }
+        else if (name.EndsWith("Procedure", StringComparison.Ordinal))
+        {
+            name = name.Substring(0, name.Length - "Procedure".Length);
+        }
+        else if (name.EndsWith("Composition", StringComparison.Ordinal))
+        {
+            name = name.Substring(0, name.Length - "Composition".Length);
         }
 
         return name;

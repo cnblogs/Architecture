@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
+using Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 using Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
 using Cnblogs.Architecture.UnitTests.Cqrs.AgentFramework;
@@ -17,6 +18,10 @@ public record McpGetThingQuery(int Id) : IQuery<string>;
 public record McpCreateThingCommand(string Title, bool ValidateOnly = false) : ICommand<AgentTestError>;
 
 public record McpListThingsQuery(PagingParams? PagingParams, string? OrderByString) : IPageableQuery<string>;
+
+public record McpUpdateThingProcedure(int Id, bool ValidateOnly = false) : IProcedure<string>;
+
+public record McpGetThingComposition(int Id) : IComposition<string>;
 
 /// <summary>Query an article with documented parameters.</summary>
 /// <param name="Id">The id of the article.</param>
@@ -108,6 +113,37 @@ public class MapMcpToolTests
         Assert.Contains(properties, n => n == "pageSize");
         Assert.DoesNotContain(properties, n => n == "pagingParams");
         Assert.DoesNotContain(properties, n => n == "orderByString");
+    }
+
+    [Fact]
+    public void MapMcpTool_RecordProcedure_HasNoReadOnlyAnnotationAndHidesValidateOnly()
+    {
+        // Arrange
+        var (app, tools) = BuildApp();
+
+        // Act
+        app.MapMcpTool<McpUpdateThingProcedure>("update_thing", "Update a thing.");
+
+        // Assert
+        var tool = Assert.Single(tools.Tools);
+        Assert.False(tool.ProtocolTool.Annotations?.ReadOnlyHint ?? false);
+        var properties = SchemaProperties(tool);
+        Assert.Contains(properties, n => n == "id");
+        Assert.DoesNotContain(properties, n => n == "validateOnly");
+    }
+
+    [Fact]
+    public void MapMcpTool_Composition_HasReadOnlyAnnotation()
+    {
+        // Arrange
+        var (app, tools) = BuildApp();
+
+        // Act
+        app.MapMcpTool<McpGetThingComposition>("get_thing_composed", "Get a thing from several sources.");
+
+        // Assert
+        var tool = Assert.Single(tools.Tools);
+        Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
     }
 
     [Fact]

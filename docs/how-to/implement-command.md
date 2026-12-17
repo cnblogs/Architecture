@@ -108,11 +108,12 @@ public record CreateInvoiceCommand(/* ... */)
 
 ## 5. 禁止在 Handler 里嵌套调用其他命令/查询
 
-不要在 Application 层的 Handler 里 `mediator.Send` 另一个命令或查询——嵌套调用会让逻辑分散在多层调用链里，难测试难追踪。可选的编排位置：
+不要在 Application 层的 Handler 里 `mediator.Send` 另一个命令或查询——嵌套调用会让逻辑分散在多层调用链里，难测试难追踪。需要编排时用 Web 层的 `IProcedure` / `IComposition`，见 [How-to：编排命令与查询](orchestrate-commands.md)：
 
-1. **Controller / Minimal API 端点**里编排多个命令与查询（推荐，调用链一目了然）；
-2. 在 Web/Api 项目**新增**一个编排用的命令/查询，其 Handler 调 Application 层的多个命令/查询；
-3. 大段重复代码（>50 行）才考虑提取 Service/扩展方法，不要封装简单的查询条件。
+1. 多个命令顺序执行 → `IProcedure`，失败步骤的响应原样透传给调用方；
+2. 多个查询组合成一个返回值 → `IComposition`；
+3. 事后反应（清缓存、发通知）→ 领域事件 + `IDomainEventHandler`；
+4. 大段重复代码（>50 行）才考虑提取 Service/扩展方法，不要封装简单的查询条件。
 
 ## 6. 单元测试（AAA + InMemory + NSubstitute）
 
