@@ -38,6 +38,7 @@ public class GeneratedClientCompilesTests
             app = builder.Build();
 
             app.MapQuery<CqrsEndpointDescriptorBuilderTests.SingleQuery>("apps/{appId}/strings/{stringId:int}/value");
+            app.MapQuery<CqrsEndpointDescriptorBuilderTests.CursorPagedSampleQuery>("samples/cursor");
             app.MapPostCommand<CqrsEndpointDescriptorBuilderTests.CreateCommand>("items");
             app.MapDeleteCommand<CqrsEndpointDescriptorBuilderTests.DeleteCommand>("items/{id:int}");
             app.MapPostCommand<CqrsEndpointDescriptorBuilderTests.CreateBlogCommand>("blogs");
@@ -57,6 +58,7 @@ public class GeneratedClientCompilesTests
                 (int id) => new CqrsEndpointDescriptorBuilderTests.CloseItemProcedure(id));
             app.MapPostProcedure<CqrsEndpointDescriptorBuilderTests.ArchiveItemProcedure>("items:archive");
             app.MapComposition<CqrsEndpointDescriptorBuilderTests.GetItemComposition>("items/{id:int}/composed");
+            app.MapComposition<CqrsEndpointDescriptorBuilderTests.ListSamplesByCursorComposition>("samples/composed");
 
             // Act — StartAsync fires ApplicationStarted, which triggers the exporter (writes the manifest and then
             // stops the host on its own). Poll until the file is non-empty: File.WriteAllText creates the file
@@ -133,6 +135,28 @@ public class GeneratedClientCompilesTests
                 files,
                 f => !f.IsExtensionsFile
                      && f.Content.Contains("GetItemAsync(int id)", StringComparison.Ordinal));
+
+            // A cursor paged query or composition calls the cursor helper with the cursor/limit parameters, the other
+            // query parameters still go to the query string.
+            Assert.Contains(
+                files,
+                f => !f.IsExtensionsFile
+                     && f.Content.Contains(
+                         "ListCursorItemsAsync<CqrsEndpointDescriptorBuilderTests.SampleDto>(",
+                         StringComparison.Ordinal));
+            Assert.Contains(
+                files,
+                f => !f.IsExtensionsFile
+                     && f.Content.Contains(
+                         "ListSamplesByCursorAsync(string? keyword = null, string? cursor = null, int? limit = null)",
+                         StringComparison.Ordinal));
+            Assert.Contains(
+                files,
+                f => !f.IsExtensionsFile
+                     && f.Content.Contains(
+                         "ListCursorItemsAsync<CqrsEndpointDescriptorBuilderTests.SampleDto>(",
+                         StringComparison.Ordinal)
+                     && f.Content.Contains(".Add(\"keyword\", keyword).Build(), cursor, limit)", StringComparison.Ordinal));
 
             // Compile EVERY emitted .cs file together via Roslyn and collect the diagnostics.
             var compilation = BuildCompilation(files);

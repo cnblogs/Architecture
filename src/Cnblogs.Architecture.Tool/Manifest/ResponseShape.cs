@@ -6,5 +6,6 @@ internal enum ResponseShape
     Item,
     List,
     PagedList,
-    None
+    None,
+    CursorPagedList
 }

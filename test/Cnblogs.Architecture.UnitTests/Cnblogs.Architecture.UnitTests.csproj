@@ -20,6 +20,8 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="11.0.1" />
+    <!-- Only used to translate queries to SQL Server text, no database connection is made. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <PackageReference Include="coverlet.collector" Version="10.1.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

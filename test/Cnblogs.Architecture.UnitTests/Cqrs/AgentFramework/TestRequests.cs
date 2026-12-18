@@ -38,6 +38,10 @@ public record AgentItemQuery(string? AppId = null, int? Id = null) : IQuery<stri
 [AgentTool]
 public record AgentPagedQuery(PagingParams? PagingParams, string? OrderByString) : IPageableQuery<string>;
 
+/// <summary>Tagged cursor paged query; its <c>cursor</c> and optional <c>limit</c> are bound server-side.</summary>
+[AgentTool]
+public record AgentCursorPagedQuery(int? Limit = null, string? Cursor = null) : ICursorPagedQuery<string>;
+
 /// <summary>Untagged command (excluded under <see cref="ToolDiscovery.Marked" />).</summary>
 public record AgentUntaggedCommand(string Title, bool ValidateOnly = false) : ICommand<AgentTestError>;
 

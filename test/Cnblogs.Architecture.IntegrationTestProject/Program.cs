@@ -56,6 +56,7 @@ v1.MapQuery<ListStringsQuery>("strings");
 v1.MapQuery<GetArticleQuery>("articles/{id:int}");
 v1.MapQuery<ListArticlesQuery<ArticleDto>>("articles");
 v1.MapQuery<ListArticlesQuery<ArticleDto>>("articles/page:{pageIndex}-{pageSize}");
+v1.MapQuery<ListArticlesByCursorQuery<ArticleDto>>("articles/by-cursor");
 v1.MapQuery<GetLongToStringQuery>("long-to-string/{id:long}");
 v1.MapCommand<CreateLongToStringCommand>("long-to-string");
 v1.MapCommand("articles", ([FromBody] CreateArticlePayload payload) => new CreateArticleCommand(payload.Title));
@@ -88,6 +89,7 @@ v1.MapProcedure(
     ([AsParameters] UpdateStringProcedure procedure) => procedure,
     HttpMethod.Put);
 v1.MapComposition<GetStringComposition>("orchestration/strings/{stringId:int}", enableHead: true);
+v1.MapComposition<ListArticlesByCursorComposition>("articles/wrapped-by-cursor");
 
 app.Subscribe<TestIntegrationEvent>();
 
@@ -102,6 +104,8 @@ app.MapAgent<ArticlesAgent>("/agents/articles");
 var articles = app.MapMcpToolGroup("articles");
 articles.MapMcpTool("get", (int id) => new GetArticleQuery(id), "Get an article by id.");
 articles.MapMcpTool<GetArticleQuery>("get_by_record"); // description/param docs come from the record's XML doc
+articles.MapMcpTool<ListArticlesByCursorComposition>("list_by_cursor", "List articles page by cursor.");
+articles.MapMcpTool<ListArticlesByCursorQuery<ArticleDto>>("list_by_keyset_cursor", "List articles page by keyset cursor.");
 articles.MapMcpTool(
     "create",
     (ClaimsPrincipal _, string title) => new CreateArticleCommand(title),

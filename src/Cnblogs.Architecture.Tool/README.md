@@ -63,7 +63,8 @@ For each group (by default, one per distinct error type):
 Endpoint shapes handled:
 
 - Queries: single item (`GetItemAsync<T>`), list (`ListItemsAsync<List<T>>`), paged
-  (`ListPagedItemsAsync<T>` with `pageIndex` / `pageSize` / `orderByString`), and `HEAD` companions
+  (`ListPagedItemsAsync<T>` with `pageIndex` / `pageSize` / `orderByString`), cursor paged
+  (`ListCursorItemsAsync<T>` with `cursor` / `limit`), and `HEAD` companions
   (`Has{X}Async` via `HasItemAsync`).
 - Commands: `POST` / `PUT` / `DELETE`, with or without a body payload and with or without a result.
 - Procedures and compositions (`MapPostProcedure` / `MapPutProcedure` / `MapComposition`): generated like commands

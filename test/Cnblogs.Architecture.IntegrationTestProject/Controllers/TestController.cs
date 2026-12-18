@@ -21,6 +21,13 @@ public class TestController(IMediator mediator) : ApiControllerBase
         return Task.FromResult(pagingParams);
     }
 
+    // limit and cursor are simple properties of the query, MVC binds them from the query string without a custom binder.
+    [HttpGet("articles/by-cursor")]
+    public async Task<CursorPagedList<ArticleDto>?> ListArticlesByCursorAsync([FromQuery] ListArticlesByCursorQuery<ArticleDto> query)
+    {
+        return await mediator.Send(query);
+    }
+
     [HttpPut("strings/{id:int}")]
     public async Task<IActionResult> PutStringAsync(int id, [FromBody] UpdatePayload payload)
     {

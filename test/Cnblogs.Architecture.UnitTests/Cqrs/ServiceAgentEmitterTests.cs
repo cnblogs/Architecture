@@ -218,6 +218,44 @@ public class ServiceAgentEmitterTests
     }
 
     [Fact]
+    public void Emit_QueryCursorPagedList_GeneratesCursorSignature()
+    {
+        // Arrange — the cursor and limit of the request are carried by the generated method, the other parameters by the query string.
+        var cls = EmitClass(
+            new ManifestGroup
+            {
+                Name = "Vip",
+                ErrorType = Error("VipError"),
+                Endpoints =
+                [
+                    Query(
+                        "/api/v1/posts",
+                        "ListPostsQuery",
+                        ResponseShape.CursorPagedList,
+                        new()
+                        {
+                            Namespace = "Cnblogs.Architecture.Ddd.Infrastructure.Abstractions",
+                            Name = "CursorPagedList",
+                            GenericArguments = [Dto("VipProductDto")]
+                        },
+                        [
+                            QueryParam("Keyword", Sys("String"), nullable: true),
+                            QueryParam("Limit", Sys("Int32"), nullable: true),
+                            QueryParam("Cursor", Sys("String"), nullable: true)
+                        ])
+                ]
+            });
+
+        // Assert
+        Assert.Contains(
+            "Task<CursorPagedList<VipProductDto>> ListPostsAsync(string? keyword = null, string? cursor = null, int? limit = null)",
+            cls);
+        Assert.Contains(
+            "ListCursorItemsAsync<VipProductDto>(\"/api/v1/posts\" + new QueryStringBuilder().Add(\"keyword\", keyword).Build(), cursor, limit)",
+            cls);
+    }
+
+    [Fact]
     public void Emit_ArrayQueryParameter_UsesAddRangeInsteadOfAdd()
     {
         // Arrange — an int[] query parameter must bind as a repeated query key (AddRange), not stringify the array.

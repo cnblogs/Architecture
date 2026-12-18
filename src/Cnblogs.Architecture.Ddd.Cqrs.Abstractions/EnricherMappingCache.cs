@@ -158,6 +158,16 @@ public class EnricherMappingCache
             }
         }
 
+        // ICursorPagedList<T>
+        if (typeof(ICursorPagedList).IsAssignableFrom(t) && t.IsGenericType)
+        {
+            var args = t.GetGenericArguments();
+            if (args.Length > 0)
+            {
+                return new ContainerInfo(args[0], obj => ((ICursorPagedList)obj).GetItems());
+            }
+        }
+
         // IDictionary<K,V> (Dictionary<K,V>, ConcurrentDictionary<K,V>, SortedDictionary<K,V>, etc.)
         var interfaces = t.GetInterfaces();
         var dictInterface = GetGenericInterfaceType(typeof(IDictionary<,>));

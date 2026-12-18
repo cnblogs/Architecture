@@ -479,12 +479,15 @@ internal sealed class ServiceAgentEmitter
 
         if (endpoint.IsQuery)
         {
-            var paged = endpoint.ResponseShape == ResponseShape.PagedList;
-            var filterQueryParams = paged
-                ? queryParams.Where(p => !IsPagingProperty(p.Name)).ToList()
-                : queryParams;
+            // Paged queries carry their paging parameters in the method signature instead of the generic query string.
+            var filterQueryParams = endpoint.ResponseShape switch
+            {
+                ResponseShape.PagedList => [.. queryParams.Where(p => !IsPagingProperty(p.Name))],
+                ResponseShape.CursorPagedList => [.. queryParams.Where(p => !IsCursorPagingProperty(p.Name))],
+                _ => queryParams,
+            };
 
-            signature = BuildQuerySignature(routeParams, filterQueryParams, paged, renderer, paramNames);
+            signature = BuildQuerySignature(routeParams, filterQueryParams, endpoint.ResponseShape, renderer, paramNames);
             var fullUrl = AppendQuery(urlExpr, signature);
 
             if (endpoint.ResponseShape == ResponseShape.Item)
@@ -505,6 +508,12 @@ internal sealed class ServiceAgentEmitter
                 var element = renderer.Render(GetElement(endpoint.ResponseType));
                 returnType = "Task<PagedList<" + element + ">>";
                 call = "ListPagedItemsAsync<" + element + ">(" + fullUrl + ", pageIndex, pageSize, orderByString)";
+            }
+            else if (endpoint.ResponseShape == ResponseShape.CursorPagedList)
+            {
+                var element = renderer.Render(GetElement(endpoint.ResponseType));
+                returnType = "Task<CursorPagedList<" + element + ">>";
+                call = "ListCursorItemsAsync<" + element + ">(" + fullUrl + ", cursor, limit)";
             }
             else
             {
@@ -561,7 +570,7 @@ internal sealed class ServiceAgentEmitter
         var (urlExpr, routeParams, _) = BuildUrlExpression(endpoint, nullableRouteParams, apiVersion);
         var queryParams = endpoint.Parameters.Where(p => p.Source == ParameterSource.Query && !IsPagingProperty(p.Name))
             .ToList();
-        var signature = BuildQuerySignature(routeParams, queryParams, false, renderer, paramNames);
+        var signature = BuildQuerySignature(routeParams, queryParams, endpoint.ResponseShape, renderer, paramNames);
         var fullUrl = AppendQuery(urlExpr, signature);
         var baseName = name.EndsWith("Async", StringComparison.Ordinal)
             ? name.Substring(0, name.Length - "Async".Length)
@@ -587,6 +596,13 @@ internal sealed class ServiceAgentEmitter
     {
         return string.Equals(name, "PagingParams", StringComparison.OrdinalIgnoreCase)
                || string.Equals(name, "OrderByString", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The cursor and limit of a cursor paged request are carried by the generated method, not by its query string.
+    private static bool IsCursorPagingProperty(string name)
+    {
+        return string.Equals(name, "Cursor", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(name, "Limit", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -648,7 +664,7 @@ internal sealed class ServiceAgentEmitter
     private List<MethodParam> BuildQuerySignature(
         List<RouteParam> routeParams,
         List<ManifestParameter> queryParams,
-        bool paged,
+        ResponseShape responseShape,
         ClrTypeRenderer renderer,
         HashSet<string> usedNames)
     {
@@ -659,11 +675,16 @@ internal sealed class ServiceAgentEmitter
             signature.Add(BuildParam(query, renderer, usedNames, forceCamel: true));
         }
 
-        if (paged)
+        if (responseShape == ResponseShape.PagedList)
         {
             signature.Add(new MethodParam("pageIndex", "int?", " = null"));
             signature.Add(new MethodParam("pageSize", "int?", " = null"));
             signature.Add(new MethodParam("orderByString", "string?", " = null"));
+        }
+        else if (responseShape == ResponseShape.CursorPagedList)
+        {
+            signature.Add(new MethodParam("cursor", "string?", " = null"));
+            signature.Add(new MethodParam("limit", "int?", " = null"));
         }
 
         return signature;

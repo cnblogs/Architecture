@@ -19,7 +19,7 @@
 | 包 | 职责 |
 | --- | --- |
 | `Cnblogs.Architecture.Ddd.Domain.Abstractions` | 实体、聚合根、领域事件、仓储接口、ID/时间/随机数提供器 |
-| `Cnblogs.Architecture.Ddd.Infrastructure.Abstractions` | 分页/排序模型、缓存/锁/文件提供器抽象、HybridCache 默认实现 |
+| `Cnblogs.Architecture.Ddd.Infrastructure.Abstractions` | 分页/游标分页/排序模型、缓存/锁/文件提供器抽象、HybridCache 默认实现 |
 | `Cnblogs.Architecture.Ddd.Infrastructure.EntityFramework` | EF Core 版 `BaseRepository`（含领域事件派发） |
 | `Cnblogs.Architecture.Ddd.Infrastructure.CacheProviders.Redis` | 基于 StackExchange.Redis 的混合缓存 L2 |
 | `Cnblogs.Architecture.Ddd.Infrastructure.RedLock` | 基于 RedLock.net 的分布式锁 |
@@ -28,9 +28,9 @@
 | `Cnblogs.Architecture.Ddd.Infrastructure.MongoDb` | MongoDB 上下文与仓储 |
 | `Cnblogs.Architecture.Ddd.Cqrs.Abstractions` | 命令/查询接口、管道行为（校验/缓存/锁/Enricher）、`CommandResponse` |
 | `Cnblogs.Architecture.Ddd.Cqrs.DependencyInjection` | `AddCqrs()` 及一系列链式注册扩展 |
-| `Cnblogs.Architecture.Ddd.Cqrs.EntityFramework` | EF 版分页查询处理器基类 |
+| `Cnblogs.Architecture.Ddd.Cqrs.EntityFramework` | EF 版分页与游标分页查询处理器基类 |
 | `Cnblogs.Architecture.Ddd.Cqrs.Dapper` / `.Dapper.Clickhouse` / `.Dapper.SqlServer` | Dapper 上下文注册扩展 |
-| `Cnblogs.Architecture.Ddd.Cqrs.MongoDb` / `.MongoDb.Analyzer` | Mongo 上下文注册、Mongo LINQ 分析器 |
+| `Cnblogs.Architecture.Ddd.Cqrs.MongoDb` / `.MongoDb.Analyzer` | Mongo 上下文注册、Mongo 版分页与游标分页查询处理器基类、Mongo LINQ 分析器 |
 | `Cnblogs.Architecture.Ddd.Cqrs.AspNetCore` | Minimal API 端点映射、错误响应约定、API 版本 |
 | `Cnblogs.Architecture.Ddd.Cqrs.ServiceAgent` | 强类型 HTTP 客户端基类 |
 | `Cnblogs.Architecture.ServiceAgent.Design` | dotnet-cnb 生成 ServiceAgent 所需的设计时导出器 |
@@ -177,9 +177,13 @@ services.AddDapperContext<AnalyticsDapperContext>()
 ### 分页与排序模型（Infrastructure.Abstractions）
 
 - `PagedList<T>`：`Items` + `PageIndex` + `PageSize` + `TotalCount`，是分页查询的标准返回类型。
+- `CursorPagedList<T>`：`Items` + `NextCursor` + `HasNext` + `PrevCursor` + `HasPrev` + `TotalCount`（总数未知时为 `null`），是游标分页查询的标准返回类型，`HasNext`/`HasPrev` 为 `false` 表示没有下一页/上一页。
 - `PagingParams(PageIndex, PageSize)`：Minimal API 中自动从路由或查询字符串绑定 `pageIndex`/`pageSize`。
+- 游标分页的 `Limit`/`Cursor` 是查询上的普通属性（查询字符串 `limit`/`cursor`），Minimal API 和 MVC 控制器原生绑定，不需要专门的参数类型。
+- `CursorEncoding`：游标的编码方式。`Plain`（默认）游标就是单个键的值，只支持一个游标键；`Base64` 支持复合键，内容对外不可见。
+- `CursorEncoder`：游标键的值与游标字符串之间的编解码，上一页的游标带 `-` 前缀。
 - `OrderBySegmentConfig.RegisterSortableProperty<TSource, TProperty>(name, lambda)`：注册排序白名单；`OrderByString`（如 `"-dateAdded,id"`）解析时忽略未注册的名字。
-- `System.Linq.QueryOrderer` / `QueryPager`：`IQueryable` 的排序与分页扩展。
+- `System.Linq.QueryOrderer` / `QueryPager`：`IQueryable` 的排序与分页扩展，`Paging()` 是偏移分页，`AfterCursor()`/`BeforeCursor()` 是键集分页（向后/向前）。
 
 ## Application 层（CQRS）
 
@@ -196,6 +200,8 @@ services.AddDapperContext<AnalyticsDapperContext>()
 | `IOrderedQuery<TList>` | `TList` + `OrderByString` | 支持排序的列表 |
 | `IPageableQuery<TElement>` | `PagedList<TElement>` | 分页列表 |
 | `IPageableModelQuery<TModel>` | `PagedList<TModel>` | 同上，DTO 实现 `IModel` 标记接口，配合 `EfPageableModelQueryHandler` 与 Enricher 使用 |
+| `ICursorPagedQuery<TElement>` | `CursorPagedList<TElement>` | 游标分页列表，排序由 Handler 的游标键固定 |
+| `ICursorPagedModelQuery<TModel>` | `CursorPagedList<TModel>` | 同上，DTO 实现 `IModel` 标记接口，配合 `EfCursorPagedModelQueryHandler` 与 Enricher 使用 |
 
 `ICommand` 自带 `bool ValidateOnly` 干跑标志。`TError` 是 `Enumeration` 子类，集中定义该聚合的业务错误码。
 
@@ -284,6 +290,31 @@ EF 分页查询继承 `EfPageableQueryHandler<TQuery, TEntity, TView>`（Model �
 - `PageSize = 0`：只查 `TotalCount` 不取数据——统计数量不需要单独的查询。
 - 负数 `PageIndex`：按默认排序的相反方向取页（配合 `DefaultReverseOrderBy` 虚方法）。
 
+### 游标分页查询基类
+
+深翻页或数据频繁增删的列表（信息流、无限滚动）用游标分页，不会像偏移分页那样重复或漏项。继承 `EfCursorPagedQueryHandler<TQuery, TEntity, TView>`（Model 变体为 `EfCursorPagedModelQueryHandler`），只需实现 `Filter(query)` 并声明 `CursorKeys`：
+
+```csharp
+protected override IReadOnlyList<OrderBySegment> CursorKeys { get; } =
+[
+    OrderBySegment.Create<PostDto, DateTimeOffset>(isDesc: true, x => x.DateAdded),
+    OrderBySegment.Create<PostDto, int>(isDesc: true, x => x.Id),
+];
+
+// 复合键需要 Base64 编码
+protected override CursorEncoding CursorEncoding => CursorEncoding.Base64;
+```
+
+基类负责：按游标键排序、`CountAsync`、键集过滤（`QueryPager.AfterCursor`/`BeforeCursor`，多取一条判断是否还有下一页/上一页）、Mapster `ProjectToType<TView>()`、`ToListAsync()`。要点：
+
+- 游标键是 `TView` 上的属性，并且 `TEntity` 上要有同名同类型的属性，这样排序和过滤发生在投影之前；最后一个键必须能唯一确定一条记录（通常是 Id）。
+- 默认 `CursorEncoding.Plain`：只支持一个游标键，游标就是值本身（`?limit=20&cursor=12345`）；多个键时覆写为 `CursorEncoding.Base64`。
+- 回传 `nextCursor` 取下一页，回传 `prevCursor`（带 `-` 前缀）取上一页，两者用同一个 `cursor` 参数。
+- 游标无效（无法解析，或 `Base64` 模式下游标键已变化）时忽略，从第一页开始。
+- `Limit = 0` 同样只查 `TotalCount`。
+
+详见 [How-to：实现查询](how-to/implement-query.md)。
+
 ## DI 组装
 
 `AddCqrs(params Assembly[])` 扫描程序集注册 MediatR 处理器，返回 `CqrsInjector` 支持链式追加：
@@ -352,8 +383,11 @@ v1.MapComposition<PostDetailComposition>("posts/{postId:long}/detail");  // 只�
 | `IProcedure` | `ProcedureResponse` | 顺序执行多个 Command，无返回体 |
 | `IProcedure<TView>` | `ProcedureResponse<TView>` | 顺序执行多个 Command/Query，全部成功时返回 `TView` |
 | `IComposition<TView>` | `TView?`（null → HTTP 404） | 把多个 Query 组合成一个返回值 |
+| `ICursorPagedComposition<TElement>` | `CursorPagedList<TElement>` | 把已有的 `IPageableQuery` 包装成游标分页，取数后可用外部服务过滤 |
 
 它们的 Handler 可以注入 `ISender`，Command/Query 的 Handler 不可以。Procedure 不是事务，每个 Command 各自提交，需要原子的步骤应合并成一个 Command；某个步骤失败时，该步骤的 `CommandResponse` 原样映射为 HTTP 响应。
+
+游标分页的组合有现成基类 `CursorPagedCompositionHandlerBase<TComposition, TQuery, TElement>`：继承后实现 `CreatePageQuery` 返回已有的分页查询，需要过滤时覆写 `FilterAsync`；`TotalCount` 默认是底层查询的总数，可以覆写 `GetTotalCountAsync` 返回 `null`（未知）或其他值。游标是底层查询已被消费的条数，回传 `prevCursor`（负数）时从该位置逐页向前扫描。
 
 `ICqrsAgent` 也实现了 `IOrchestration`：Agent 自己就是编排器，所以 Procedure/Composition 不会暴露成 Agent 的工具，但可以用 `MapMcpTool<T>` 暴露成 MCP 工具。
 
@@ -446,7 +480,7 @@ public class ArticlesAgent : ICqrsAgent
 app.MapAgent<ArticlesAgent>("/agents/articles");   // POST { "prompt": "..." }
 ```
 
-标记了 `[AgentTool]` 的命令/查询会生成为 `AIFunction` 工具，AI 调用时走与 HTTP 相同的 MediatR 管道（校验/缓存/锁/Enricher照常生效）。`CqrsAgentOptions` 默认隐藏 `ValidateOnly`/`PagingParams` 等基础设施参数、分页上限 20 条；`AllowValidateOnly = true` 可把干跑参数暴露给模型。
+标记了 `[AgentTool]` 的命令/查询会生成为 `AIFunction` 工具，AI 调用时走与 HTTP 相同的 MediatR 管道（校验/缓存/锁/Enricher照常生效）。`CqrsAgentOptions` 默认隐藏 `ValidateOnly`/`PagingParams` 等基础设施参数、分页上限 20 条；分页查询展平为 `pageIndex`/`pageSize`，游标分页查询的 `cursor`/`limit` 直接出现在工具参数里（`limit` 可选，不传时取分页上限，页大小由服务端决定），模型根据结果里的 `hasNext`/`hasPrev` 判断是否继续，并把上一次结果的 `nextCursor`/`prevCursor` 回传给 `cursor` 即可翻页；`AllowValidateOnly = true` 可把干跑参数暴露给模型。
 
 `ICqrsAgent` 实现了 `IOrchestration`：Agent 本身就是编排器，通过调用工具来编排命令与查询，因此只有 Command/Query 会暴露为它的工具。
 

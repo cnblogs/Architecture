@@ -48,7 +48,7 @@ MyApp.ServiceAgent/
   ServiceAgentExtensions.cs  # AddMyAppService(baseUri?) 注册扩展
 ```
 
-分页端点生成 `Task<PagedList<InvoiceDto>> ListInvoicesAsync(int? pageIndex = null, int? pageSize = null, string? orderByString = null)`；命令生成 `Task<CommandResponse<TView?, InvoiceError>>`；HEAD 端点生成 `HasXxxAsync()`；`-` 占位路由生成可空参数（`corpId?.ToString() ?? "-"`）。
+分页端点生成 `Task<PagedList<InvoiceDto>> ListInvoicesAsync(int? pageIndex = null, int? pageSize = null, string? orderByString = null)`；游标分页端点生成 `Task<CursorPagedList<InvoiceDto>> ListInvoicesAsync(string? cursor = null, int? limit = null)`，调用时把上一页的 `NextCursor`（或 `PrevCursor`）回传给 `cursor`；命令生成 `Task<CommandResponse<TView?, InvoiceError>>`；HEAD 端点生成 `HasXxxAsync()`；`-` 占位路由生成可空参数（`corpId?.ToString() ?? "-"`）。
 
 Procedure 端点生成 `Task<CommandResponse<TView?, InvoiceError>> CloseInvoiceAsync(...)`：方法名去掉 `Procedure` 后缀，`TError` 取所在分组的错误类型，错误码来自失败的那个 Command。Composition 端点像查询一样生成。
 

@@ -19,7 +19,9 @@ public sealed class CqrsAgentOptions
     public bool HideCqrsInfrastructureParameters { get; set; } = true;
 
     /// <summary>
-    ///     The maximum <c>pageSize</c> the model may request for an <c>IPageableQuery&lt;TElement&gt;</c> tool, to bound token cost. Default is 20.
+    ///     The maximum <c>pageSize</c> of an <c>IPageableQuery&lt;TElement&gt;</c> tool, or <c>limit</c> of an
+    ///     <c>ICursorPagedQuery&lt;TElement&gt;</c> tool, the model may request. They are capped at it to bound token cost, and
+    ///     it is the <c>limit</c> used when the model omits it. Default is 20.
     /// </summary>
     public int MaxPageSize { get; set; } = 20;
 

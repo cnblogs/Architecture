@@ -21,6 +21,10 @@ public record McpCreateThingCommand(string Title, bool ValidateOnly = false) : I
 
 public record McpListThingsQuery(PagingParams? PagingParams, string? OrderByString) : IPageableQuery<string>;
 
+public record McpCursorListThingsQuery(int? Limit = null, string? Cursor = null) : ICursorPagedQuery<string>;
+
+public record McpCursorListThingsComposition(int? Limit = null, string? Cursor = null) : ICursorPagedComposition<string>;
+
 public record McpUpdateThingProcedure(int Id, bool ValidateOnly = false) : IProcedure<string>;
 
 public record McpGetThingComposition(int Id) : IComposition<string>;
@@ -139,6 +143,51 @@ public class MapMcpToolTests
     }
 
     [Fact]
+    public void MapMcpTool_RecordCursorPagedQuery_ExposesOptionalCursorAndLimit()
+    {
+        // Arrange
+        var (app, tools) = BuildApp();
+
+        // Act
+        app.MapMcpTool<McpCursorListThingsQuery>("list_things_by_cursor", "List things by cursor.");
+
+        // Assert — MCP has a single cursor parameter and leaves the page size to the server, so limit is optional and
+        // defaults to the cap.
+        var tool = Assert.Single(tools.Tools);
+        Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
+        var inputSchema = tool.ProtocolTool.InputSchema;
+        var properties = inputSchema.GetProperty("properties");
+        Assert.Equal(
+            ["cursor", "limit"],
+            properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
+        Assert.Equal(
+            "The cursor returned as nextCursor or prevCursor by a previous call, omit it to start from the first page.",
+            properties.GetProperty("cursor").GetProperty("description").GetString());
+        Assert.Equal(
+            CqrsToolRequestBinder<McpCursorListThingsQuery>.MaxPageSize,
+            properties.GetProperty("limit").GetProperty("default").GetInt32());
+        Assert.False(inputSchema.TryGetProperty("required", out var required) && required.EnumerateArray().Any());
+    }
+
+    [Fact]
+    public void MapMcpTool_RecordCursorPagedComposition_ExposesOptionalCursorAndLimit()
+    {
+        // Arrange
+        var (app, tools) = BuildApp();
+
+        // Act
+        app.MapMcpTool<McpCursorListThingsComposition>("list_things_by_cursor", "List things by cursor.");
+
+        // Assert
+        var tool = Assert.Single(tools.Tools);
+        Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
+        var properties = tool.ProtocolTool.InputSchema.GetProperty("properties");
+        Assert.Equal(
+            ["cursor", "limit"],
+            properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void MapMcpTool_RecordProcedure_HasNoReadOnlyAnnotationAndHidesValidateOnly()
     {
         // Arrange
@@ -252,8 +301,9 @@ public class MapMcpToolTests
     [Fact]
     public void MapMcpTool_DelegateWithDiRegisteredServiceParameter_HidesItFromSchema()
     {
-        // Arrange
-        var (app, tools) = BuildApp(services => services.AddScoped<McpTenantContext>());
+        // Arrange — the record takes a string the container cannot resolve on its own, so it is registered through a factory:
+        // only then the registration is valid under the Development environment, where the container validates on build.
+        var (app, tools) = BuildApp(services => services.AddScoped(_ => new McpTenantContext("tenant-from-di")));
 
         // Act
         app.MapMcpTool(

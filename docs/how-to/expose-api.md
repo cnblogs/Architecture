@@ -29,13 +29,14 @@ var v1 = apis.MapGroup("/api/v{version:apiVersion}").HasApiVersion(1);
 
 ```csharp
 v1.MapQuery<ListInvoicesQuery>("invoices");                                // ?pageIndex=&pageSize=&orderByString=
+v1.MapQuery<ListFeedPostsQuery>("feed/posts");                             // ?limit=&cursor=（游标分页）
 v1.MapQuery<GetInvoiceQuery>("invoices/{invoiceId:long}");                  // 找不到自动 404
 v1.MapQuery<BatchGetInvoicesQuery>("invoices:batchGet");                   // ?ids=1&ids=2
 v1.MapQuery<ListNotesQuery>("corporations/-/notes:batchGet");              // - 占位：父 Id 不适用
 v1.MapQuery<GetOrderQuery>("corporations/{corpId:int}/orders/{id:long}", MapNullableRouteParameter.Enable);
 ```
 
-- 查询参数（含 `PagingParams`、`OrderByString`）自动从路由/查询字符串绑定。
+- 查询参数（含 `PagingParams`、`OrderByString`）自动从路由/查询字符串绑定；游标分页的 `Limit`/`Cursor` 是查询上的普通属性，同样自动绑定。
 - `MapNullableRouteParameter.Enable` 为可空路由参数生成 `-` 占位变体（`corporations/-/orders/1` 与 `corporations/5/orders/1` 都能命中）。
 - `enableHead: true` 生成配套 HEAD 端点（存在性检查）。
 

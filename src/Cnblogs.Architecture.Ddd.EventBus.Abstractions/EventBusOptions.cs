@@ -21,7 +21,7 @@ public class EventBusOptions
     public int? MaximumBufferSize { get; set; }
 
     /// <summary>
-    ///     The maximum number of failure before downgrade. Defaults to 5.
+    ///     The number of consecutive failures before the publisher is downgraded to <see cref="DowngradeInterval" />. Defaults to 5.
     /// </summary>
     public int FailureCountBeforeDowngrade { get; set; } = 5;
 
@@ -31,7 +31,8 @@ public class EventBusOptions
     public int DowngradeInterval { get; set; } = 60 * 1000;
 
     /// <summary>
-    ///     The maximum number of success before recover. Defaults to 1.
+    ///     The number of cycles that published events before a downgraded publisher recovers to <see cref="Interval" />,
+    ///     cycles with nothing to publish do not count. Defaults to 1, the publisher recovers as soon as publishing succeeds again.
     /// </summary>
     public int SuccessCountBeforeRecover { get; set; } = 1;
 }

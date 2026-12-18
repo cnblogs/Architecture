@@ -10,7 +10,8 @@ namespace Cnblogs.Architecture.Ddd.Cqrs.Mcp;
 /// <summary>
 ///     Builds the flattened JSON schema for a record-bound tool and binds model-supplied arguments back to the request
 ///     record. CQRS infrastructure parameters (<c>ValidateOnly</c>, <c>OrderByString</c>, <c>PagingParams</c>) are hidden from the
-///     schema and bound server-side; paging is flattened to <c>pageIndex</c>/<c>pageSize</c> with the page size capped. Parameter
+///     schema and bound server-side; paging is flattened to <c>pageIndex</c>/<c>pageSize</c> with the page size capped, cursor
+///     paging takes a <c>cursor</c> and an optional <c>limit</c> that is capped and defaulted server-side. Parameter
 ///     descriptions come from the request record's XML doc <c>&lt;param&gt;</c> comments. When you need any of those parameters
 ///     exposed, or context values (like a user id) injected, use the delegate overloads of <c>MapMcpTool</c> instead.
 /// </summary>
@@ -27,10 +28,13 @@ internal static class CqrsToolRequestBinder<TRequest>
     {
         SerializerOptions = AIJsonUtilities.DefaultOptions;
         IsPageable = CqrsRequestInspector.IsPageable(typeof(TRequest));
+        IsCursorPaged = CqrsRequestInspector.IsCursorPaged(typeof(TRequest));
         Schema = BuildSchema();
     }
 
     private static bool IsPageable { get; }
+
+    private static bool IsCursorPaged { get; }
 
     /// <summary>The JSON schema of the tool's arguments.</summary>
     public static JsonElement Schema { get; }
@@ -68,6 +72,12 @@ internal static class CqrsToolRequestBinder<TRequest>
             var pageIndex = Math.Max(1, GetInt(arguments, "pageIndex", 1));
             var pageSize = Math.Clamp(GetInt(arguments, "pageSize", MaxPageSize), 1, MaxPageSize);
             obj["pagingParams"] = new JsonObject { ["pageIndex"] = pageIndex, ["pageSize"] = pageSize };
+        }
+        else if (IsCursorPaged)
+        {
+            // The page size is decided by the server: an omitted limit falls back to the maximum, like an oversized one is capped.
+            obj["limit"] = Math.Clamp(GetInt(arguments, "limit", MaxPageSize), 1, MaxPageSize);
+            obj["cursor"] = GetString(arguments, "cursor");
         }
 
         return JsonSerializer.Deserialize(obj.ToJsonString(), typeof(TRequest), SerializerOptions) is TRequest request
@@ -125,6 +135,21 @@ internal static class CqrsToolRequestBinder<TRequest>
             };
         }
 
+        if (IsCursorPaged && properties is not null)
+        {
+            properties["cursor"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "The cursor returned as nextCursor or prevCursor by a previous call, omit it to start from the first page."
+            };
+            properties["limit"] = new JsonObject
+            {
+                ["type"] = "integer",
+                ["description"] = $"Max items to return (capped at {MaxPageSize}).",
+                ["default"] = MaxPageSize,
+            };
+        }
+
         using var document = JsonDocument.Parse(node.ToJsonString());
         return document.RootElement.Clone();
     }
@@ -164,6 +189,27 @@ internal static class CqrsToolRequestBinder<TRequest>
             JsonElement e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var i) ? i : defaultValue,
             int i => i,
             _ => int.TryParse(value.ToString(), out var parsed) ? parsed : defaultValue,
+        };
+    }
+
+    private static string? GetString(AIFunctionArguments arguments, string key)
+    {
+        if (arguments.TryGetValue(key, out var value) is false || value is null)
+        {
+            return null;
+        }
+
+        // A plain cursor is often the key's value itself, which the model may send as a JSON number.
+        return value switch
+        {
+            JsonElement e => e.ValueKind switch
+            {
+                JsonValueKind.String => e.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => e.GetRawText(),
+                _ => null,
+            },
+            string s => s,
+            _ => value.ToString()
         };
     }
 

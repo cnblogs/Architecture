@@ -25,5 +25,10 @@ public enum ResponseShape
     /// <summary>
     ///     The endpoint returns no payload (a fire-and-forget command).
     /// </summary>
-    None
+    None,
+
+    /// <summary>
+    ///     The endpoint returns a <see cref="CursorPagedList{T}"/>.
+    /// </summary>
+    CursorPagedList
 }

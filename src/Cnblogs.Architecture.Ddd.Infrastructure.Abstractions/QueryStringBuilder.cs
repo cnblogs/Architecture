@@ -57,6 +57,14 @@ public class QueryStringBuilder
         => Add(nameof(pageIndex), pageIndex).Add(nameof(pageSize), pageSize);
 
     /// <summary>
+    /// 添加游标分页参数。
+    /// </summary>
+    /// <param name="cursor">上一页返回的游标，为 <c>null</c> 时从第一个元素开始。</param>
+    /// <param name="limit">返回元素数的上限，为 <c>null</c> 时不限。</param>
+    public QueryStringBuilder AddCursorPaging(string? cursor, int? limit)
+        => Add(nameof(cursor), cursor).Add(nameof(limit), limit);
+
+    /// <summary>
     /// 添加数组作为查询参数。
     /// </summary>
     /// <param name="key">键。</param>

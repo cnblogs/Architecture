@@ -268,6 +268,28 @@ public abstract class CqrsServiceAgent<TError>
     }
 
     /// <summary>
+    ///     Get cursor paged list of items.
+    /// </summary>
+    /// <param name="url">The route of the API.</param>
+    /// <param name="cursor">The <c>nextCursor</c> or <c>prevCursor</c> returned by the previous call, <c>null</c> to start from the first page.</param>
+    /// <param name="limit">The maximum number of items to return, <c>null</c> for all items and <c>0</c> for the total count only.</param>
+    /// <typeparam name="TItem">The type of items to query.</typeparam>
+    /// <returns>The cursor paged list of items. An empty list is returned when there is no result.</returns>
+    public async Task<CursorPagedList<TItem>> ListCursorItemsAsync<TItem>(
+        string url,
+        string? cursor = null,
+        int? limit = null)
+    {
+        var query = new QueryStringBuilder().AddCursorPaging(cursor, limit).BuildPartial();
+        if (query.Length > 0)
+        {
+            url = url.Contains('?') ? url + "&" + query : url + "?" + query;
+        }
+
+        return await HttpClient.GetFromJsonAsync<CursorPagedList<TItem>>(url) ?? new CursorPagedList<TItem>();
+    }
+
+    /// <summary>
     ///     Get list of items.
     /// </summary>
     /// <param name="url">The url to send GET request.</param>
