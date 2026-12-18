@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Net;
 using Cnblogs.Architecture.Ddd.EventBus.Abstractions;
 using Cnblogs.Architecture.IntegrationTestProject.Payloads;
 using Cnblogs.Architecture.TestIntegrationEvents;
@@ -46,7 +45,7 @@ public class IntegrationEventPublishTests
             o =>
             {
                 o.FailureCountBeforeDowngrade = 1;
-                o.DowngradeInterval = 6000;
+                o.DowngradeInterval = 3000;
             });
         var probe = new PublishProbe();
         probe.Configure(eventBusMock);
@@ -55,20 +54,23 @@ public class IntegrationEventPublishTests
         var response = await builder.CreateClient().PostAsJsonAsync(
             "/api/v1/strings",
             new CreatePayload(false, data));
-        await WaitUntilAsync(() => probe.AttemptCount == 2);
+        await WaitUntilAsync(() => probe.AttemptCount == 3, TimeSpan.FromSeconds(20));
 
-        // Assert — the second attempt waits for the downgraded interval, five seconds after the first one. Without the
-        // downgrade it would follow one normal interval later, about one second after the first attempt.
+        // Assert — the attempts after the downgrade follow the downgraded interval, without it they would be one normal
+        // interval (about one second) apart. The first attempt is left out on purpose: it happens on the first normal tick
+        // after the event arrives, so its distance to the downgraded ticks depends on how long the request took, while the
+        // downgraded timer counts from the service start.
         Assert.True(response.IsSuccessStatusCode);
-        var gap = probe.GetElapsedBetweenAttempts(0, 1);
-        Assert.True(gap >= TimeSpan.FromMilliseconds(3000), $"The second attempt came {gap} after the first one.");
+        var gap = probe.GetElapsedBetweenAttempts(1, 2);
+        Assert.True(gap >= TimeSpan.FromMilliseconds(2500), $"The third attempt came {gap} after the second one.");
         Assert.Empty(probe.PublishedEvents);
     }
 
     [Fact]
     public async Task EventBus_MaximumBufferSizeReached_ThrowAsync()
     {
-        // Arrange
+        // Arrange — the application runs like in production in this test suite, so the exception is not turned into an
+        // error page and reaches the test client as-is.
         const string data = "hello";
         var builder = CreateBuilder(
             out var eventBusMock,
@@ -86,10 +88,10 @@ public class IntegrationEventPublishTests
             new CreatePayload(false, data));
 
         // Act
-        var response = await client.PostAsJsonAsync("/api/v1/strings", new CreatePayload(false, data));
+        var act = () => client.PostAsJsonAsync("/api/v1/strings", new CreatePayload(false, data));
 
-        // Assert
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        // Assert — publishing fails, so the first event is still in the buffer and the second one does not fit in.
+        await Assert.ThrowsAsync<EventBufferOverflowException>(act);
     }
 
     [Fact]
