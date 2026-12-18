@@ -242,3 +242,5 @@ _Pvt_Extensions
 .vscode
 
 _site/
+
+.zcode

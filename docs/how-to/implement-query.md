@@ -76,6 +76,59 @@ public class ListCorporationOrdersQueryHandler(
 - **`pageSize=0` 只取总数**：返回的 `PagedList` 只填 `TotalCount`，`Items` 为空。统计数量不需要单独的 Count 查询。
 - **负数 `pageIndex` 倒序取页**：按默认排序的反方向分页（用于"最近 N 条"类需求，可覆写 `DefaultReverseOrderBy`）。
 
+## 游标分页：ICursorPagedQuery
+
+深翻页、无限滚动，或数据在翻页期间会增删的列表用游标分页，不会像偏移分页那样出现重复或漏项。查询实现 `ICursorPagedQuery<TDto>`（DTO 实现 `IModel` 时用 `ICursorPagedModelQuery<TDto>`），直接声明 `Limit` 和 `Cursor` 两个参数，Handler 继承 `EfCursorPagedQueryHandler`（或 `EfCursorPagedModelQueryHandler`）：
+
+```csharp
+public record ListFeedPostsQuery(int? AuthorId = null, int? Limit = null, string? Cursor = null)
+    : ICursorPagedModelQuery<PostDto>;
+
+public class ListFeedPostsQueryHandler(IPostRepository postRepository)
+    : EfCursorPagedModelQueryHandler<ListFeedPostsQuery, Post, PostDto>
+{
+    // 游标键决定排序，最后一项必须是唯一键
+    protected override IReadOnlyList<OrderBySegment> CursorKeys { get; } =
+    [
+        OrderBySegment.Create<PostDto, DateTimeOffset>(isDesc: true, x => x.DateAdded),
+        OrderBySegment.Create<PostDto, int>(isDesc: true, x => x.Id),
+    ];
+
+    // 复合键需要 Base64 编码
+    protected override CursorEncoding CursorEncoding => CursorEncoding.Base64;
+
+    protected override IQueryable<Post> Filter(ListFeedPostsQuery query)
+    {
+        var queryable = postRepository.NoTrackingQueryable;
+        if (query.AuthorId is { } authorId)
+            queryable = queryable.Where(x => x.AuthorId == authorId);
+        return queryable;
+    }
+}
+```
+
+`Limit` 和 `Cursor` 对应查询字符串里的 `limit` 和 `cursor`，它们是查询上的普通属性，Minimal API 和 MVC 控制器都原生绑定。调用方把上一页返回的 `nextCursor` 或 `prevCursor` 原样回传给 `cursor`：
+
+```http
+GET /feed/posts?limit=20                      → 第一页
+GET /feed/posts?limit=20&cursor=<nextCursor>  → 下一页
+GET /feed/posts?limit=20&cursor=<prevCursor>  → 上一页
+```
+
+响应为 `CursorPagedList<TDto>`：`{ "items": [...], "nextCursor": "...", "hasNext": true, "prevCursor": "...", "hasPrev": true, "totalCount": 132 }`。几点约定：
+
+- **游标键**是 DTO 上的属性，并且实体上要有同名同类型的属性（`Id`、`DateAdded` 这类），排序和键集过滤因此在投影之前完成。排序是固定的，不支持 `OrderByString`。
+- **编码方式**：默认 `CursorEncoding.Plain`，游标就是单个键的值（`cursor=12345`），只支持一个游标键；复合键时覆写为 `CursorEncoding.Base64`，游标不透明，并带有游标键的指纹。
+- **向前翻页**：上一页的游标带 `-` 前缀（`cursor=-12345`），和下一页的游标回传到同一个参数，调用方不需要区分方向。值本身以 `-` 或 `~` 开头时用 `~` 转义（例如负数 Id 的游标是 `cursor=~-5`）。向前翻页按相反的方向键集查询，不增加查询次数。
+- `hasNext`/`hasPrev` 与 `nextCursor`/`prevCursor` 对应，MCP 这类省略 `null` 字段的场景靠它们判断是否继续翻页。`hasPrev` 假定游标之前的数据仍然存在（发出游标时它们存在），期间被删除时向前翻页可能得到空页，空页带有指回原方向的游标。
+- **无效游标**（无法解析，或游标键已变化）会被忽略，从第一页开始，不报错。
+- `limit=0` 只取总数；不传 `limit` 则不分页返回全部。每个分页请求各执行一次 COUNT 和一次分页查询。
+- 需要缓存时把 `Limit` 和 `Cursor` 放进 `GetCacheKeyParameters()`。
+
+MCP 和 AgentFramework 工具里的 `limit` 是可选的：模型不传时由服务端决定页大小（`MaxPageSize`，默认 20），超出时也截断到它。ServiceAgent 为游标端点生成 `Task<CursorPagedList<PostDto>> ListFeedPostsAsync(int? authorId = null, string? cursor = null, int? limit = null)`。
+
+已有的偏移分页查询不方便改动时（例如取数后还要调外部服务过滤），可以在 Web 层用 `ICursorPagedComposition` 把它包装成游标分页，见 [编排命令与查询](orchestrate-commands.md)。
+
 ## BatchGetEntitiesQuery：批量查询
 
 ```csharp

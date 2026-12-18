@@ -39,4 +39,23 @@ public class CqrsRequestInspectorTests
     {
         Assert.False(CqrsRequestInspector.IsPageable(typeof(AgentItemQuery)));
     }
+
+    [Fact]
+    public void GetKind_CursorPagedQuery_ReturnsQuery()
+    {
+        Assert.Equal(RequestKind.Query, CqrsRequestInspector.GetKind(typeof(AgentCursorPagedQuery)));
+    }
+
+    [Fact]
+    public void IsCursorPaged_CursorPagedQuery_ReturnsTrue()
+    {
+        Assert.True(CqrsRequestInspector.IsCursorPaged(typeof(AgentCursorPagedQuery)));
+    }
+
+    [Fact]
+    public void IsCursorPaged_PageableQuery_ReturnsFalse()
+    {
+        Assert.False(CqrsRequestInspector.IsCursorPaged(typeof(AgentPagedQuery)));
+        Assert.False(CqrsRequestInspector.IsPageable(typeof(AgentCursorPagedQuery)));
+    }
 }

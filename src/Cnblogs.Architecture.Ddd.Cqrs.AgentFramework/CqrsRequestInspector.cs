@@ -21,6 +21,8 @@ internal static class CqrsRequestInspector
         typeof(IPageableQuery<>),
         typeof(IModelQuery<>),
         typeof(IPageableModelQuery<>),
+        typeof(ICursorPagedQuery<>),
+        typeof(ICursorPagedModelQuery<>),
     ];
 
     /// <summary>
@@ -49,5 +51,14 @@ internal static class CqrsRequestInspector
         return type.GetInterfaces().Any(i => i.IsGenericType
             && (i.GetGenericTypeDefinition() == typeof(IPageableQuery<>)
                 || i.GetGenericTypeDefinition() == typeof(IPageableModelQuery<>)));
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="type" /> is an <c>ICursorPagedQuery&lt;TElement&gt;</c> (or its model variant).
+    /// </summary>
+    public static bool IsCursorPaged(Type type)
+    {
+        return type.GetInterfaces()
+            .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICursorPagedQuery<>));
     }
 }

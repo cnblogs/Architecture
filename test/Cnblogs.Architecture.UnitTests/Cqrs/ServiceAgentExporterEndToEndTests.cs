@@ -69,7 +69,7 @@ public class ServiceAgentExporterEndToEndTests
                 json,
                 new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } })!;
 
-            Assert.Equal(1, manifest.SchemaVersion);
+            Assert.Equal(2, manifest.SchemaVersion);
             Assert.NotEmpty(manifest.Groups);
 
             var endpoints = manifest.Groups.SelectMany(g => g.Endpoints).ToList();
@@ -138,7 +138,7 @@ public class ServiceAgentExporterEndToEndTests
             var manifest = JsonSerializer.Deserialize<EndpointManifest>(
                 json,
                 new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } })!;
-            Assert.Equal(1, manifest.SchemaVersion);
+            Assert.Equal(2, manifest.SchemaVersion);
             Assert.NotEmpty(manifest.Groups);
         }
         finally

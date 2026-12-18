@@ -74,7 +74,8 @@ public sealed partial class PublishIntegrationEventHostedService : BackgroundSer
                 successCounter = 0;
             }
 
-            if (downgraded && successCounter > _options.SuccessCountBeforeRecover)
+            // Empty cycles do not count, only cycles that published events prove the provider is reachable again.
+            if (downgraded && successCounter >= _options.SuccessCountBeforeRecover)
             {
                 downgraded = false;
                 currentTimer = normalTimer;

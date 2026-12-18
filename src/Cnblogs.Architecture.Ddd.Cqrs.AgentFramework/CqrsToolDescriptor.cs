@@ -26,6 +26,7 @@ internal sealed class CqrsToolDescriptor
         var attribute = requestType.GetCustomAttribute<AgentToolAttribute>(inherit: true);
         AllowValidateOnly = attribute?.AllowValidateOnly ?? false;
         IsPageable = CqrsRequestInspector.IsPageable(requestType);
+        IsCursorPaged = CqrsRequestInspector.IsCursorPaged(requestType);
         HideInfrastructure = options.HideCqrsInfrastructureParameters;
         MaxPageSize = options.MaxPageSize;
         SerializerOptions = options.SerializerOptions ?? AIJsonUtilities.DefaultOptions;
@@ -51,6 +52,9 @@ internal sealed class CqrsToolDescriptor
 
     /// <summary>Whether the request is pageable.</summary>
     public bool IsPageable { get; }
+
+    /// <summary>Whether the request is cursor paged.</summary>
+    public bool IsCursorPaged { get; }
 
     /// <summary>Whether <c>ValidateOnly</c> may be set by the model.</summary>
     public bool AllowValidateOnly { get; }
@@ -111,6 +115,16 @@ internal sealed class CqrsToolDescriptor
             var pageSize = Math.Clamp(GetInt(arguments, "pageSize", MaxPageSize), 1, MaxPageSize);
             obj["pagingParams"] = new JsonObject { ["pageIndex"] = pageIndex, ["pageSize"] = pageSize };
         }
+        else if (IsCursorPaged)
+        {
+            // A plain cursor is often the key's value itself, which the model may send as a JSON number.
+            obj["cursor"] = GetString(arguments, "cursor");
+            if (HideInfrastructure)
+            {
+                // The page size is decided by the server: an omitted limit falls back to the maximum, like an oversized one is capped.
+                obj["limit"] = Math.Clamp(GetInt(arguments, "limit", MaxPageSize), 1, MaxPageSize);
+            }
+        }
 
         return JsonSerializer.Deserialize(obj.ToJsonString(), RequestType, SerializerOptions)
             ?? throw new InvalidOperationException($"Failed to bind agent tool arguments to {RequestType.FullName}.");
@@ -162,6 +176,24 @@ internal sealed class CqrsToolDescriptor
             properties["pageSize"] = new JsonObject { ["type"] = "integer", ["description"] = $"Page size (capped at {MaxPageSize}).", ["default"] = MaxPageSize };
         }
 
+        if (IsCursorPaged && properties is not null)
+        {
+            properties["cursor"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "The cursor returned as nextCursor or prevCursor by a previous call, omit it to start from the first page."
+            };
+            if (HideInfrastructure)
+            {
+                properties["limit"] = new JsonObject
+                {
+                    ["type"] = "integer",
+                    ["description"] = $"Max items to return (capped at {MaxPageSize}).",
+                    ["default"] = MaxPageSize,
+                };
+            }
+        }
+
         return ToJsonElement(node);
     }
 
@@ -204,6 +236,26 @@ internal sealed class CqrsToolDescriptor
             JsonElement e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var i) ? i : defaultValue,
             int i => i,
             _ => int.TryParse(value.ToString(), out var parsed) ? parsed : defaultValue,
+        };
+    }
+
+    private static string? GetString(AIFunctionArguments arguments, string key)
+    {
+        if (arguments.TryGetValue(key, out var value) is false || value is null)
+        {
+            return null;
+        }
+
+        return value switch
+        {
+            JsonElement e => e.ValueKind switch
+            {
+                JsonValueKind.String => e.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => e.GetRawText(),
+                _ => null,
+            },
+            string s => s,
+            _ => value.ToString()
         };
     }
 

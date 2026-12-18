@@ -99,7 +99,7 @@ services.AddCqrs(typeof(ListCorporationOrdersQuery).Assembly)
     .AddEnrichers();   // 扫描程序集注册所有 IEnricher<T>，无需逐个注册
 ```
 
-之后所有返回 `CorporationOrderDto`（单条、列表、分页、命令返回体）的请求都会自动补全——`PagedList<T>`、字典容器等集合形态框架会自动展开。
+之后所有返回 `CorporationOrderDto`（单条、列表、分页、命令返回体）的请求都会自动补全——`PagedList<T>`、`CursorPagedList<T>`、字典容器等集合形态框架会自动展开。
 
 ## 4. 多个 Enricher 的顺序与共用
 

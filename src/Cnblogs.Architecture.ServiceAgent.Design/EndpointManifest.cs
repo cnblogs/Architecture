@@ -4,7 +4,7 @@ namespace Cnblogs.Architecture.ServiceAgent.Design;
 public sealed class EndpointManifest
 {
     /// <summary>The manifest schema version. Bumped on incompatible changes; consumers should reject unknown majors.</summary>
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = 2;
 
     /// <summary>The groups, each of which becomes one generated <c>IXxxService</c> / <c>XxxService</c> pair.</summary>
     public List<ManifestGroup> Groups { get; set; } = [];

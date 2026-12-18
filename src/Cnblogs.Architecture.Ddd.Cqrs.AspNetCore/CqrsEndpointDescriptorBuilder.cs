@@ -219,12 +219,23 @@ public static class CqrsEndpointDescriptorBuilder
             return ResponseShape.Item;
         }
 
+        if (IsCursorPagedList(responseType))
+        {
+            return ResponseShape.CursorPagedList;
+        }
+
         if (IsPagedList(responseType))
         {
             return ResponseShape.PagedList;
         }
 
         return IsListType(responseType) ? ResponseShape.List : ResponseShape.Item;
+    }
+
+    private static bool IsCursorPagedList(Type type)
+    {
+        return (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(CursorPagedList<>))
+            || typeof(ICursorPagedList).IsAssignableFrom(type);
     }
 
     private static bool IsPagedList(Type type)

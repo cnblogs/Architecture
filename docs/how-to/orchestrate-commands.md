@@ -120,6 +120,47 @@ v1.MapComposition<GetPostDetailComposition>("posts/{postId:long}/detail");
 - `MapComposition<T>` 的用法与 `MapQuery<T>` 相同：`[AsParameters]` 绑定，支持 `MapNullableRouteParameter.Enable` 和 `enableHead`。
 - 它继承了 `IEnrichableRequest`，Enricher 照常生效；也可以实现 `ICachableRequest`。组合要调用多个数据源，是最值得加缓存的一类请求。
 
+### 把已有的分页查询包装成游标分页
+
+两种场景适合在 Web 层把现成的 `IPageableQuery` 包装成游标分页，原查询不用改动：一是 MCP 工具更适合用游标翻页，模型只需回传 `nextCursor`；二是过滤条件依赖外部服务——本聚合用偏移分页取数，再调外部服务过滤，保留符合条件的元素，不够 `limit` 就继续取下一页。
+
+```csharp
+public record ListVisiblePostsComposition(int? AuthorId = null, int? Limit = null, string? Cursor = null)
+    : ICursorPagedComposition<PostDto>;
+
+public sealed class ListVisiblePostsCompositionHandler(ISender sender, IPermissionService permissions)
+    : CursorPagedCompositionHandlerBase<ListVisiblePostsComposition, ListPostsQuery, PostDto>(sender)
+{
+    // 把组合请求转换成已有的分页查询，分页参数由基类填充
+    protected override ListPostsQuery CreatePageQuery(
+        ListVisiblePostsComposition request,
+        PagingParams? pagingParams)
+        => new(AuthorId: request.AuthorId, PagingParams: pagingParams);
+
+    // 可选：用外部服务过滤每一页的元素，返回的元素必须来自这一页
+    protected override async Task<IReadOnlyList<PostDto>> FilterAsync(
+        ListVisiblePostsComposition request,
+        IReadOnlyList<PostDto> items,
+        CancellationToken cancellationToken)
+        => await permissions.FilterVisibleAsync(items, cancellationToken);
+
+    // 可选：过滤之后满足条件的总数未知，返回 null；也可以返回自己算出的总数
+    protected override Task<int?> GetTotalCountAsync(
+        ListVisiblePostsComposition request,
+        PagedList<PostDto> page,
+        CancellationToken cancellationToken)
+        => Task.FromResult<int?>(null);
+}
+
+v1.MapComposition<ListVisiblePostsComposition>("posts:visible");
+```
+
+- 游标是底层查询已被消费的条数，调用方原样回传 `nextCursor`。覆写了 `FilterAsync` 时基类会继续取下一页，直到凑够 `limit` 或底层数据取完。回传 `prevCursor`（负数）则向前翻页：从游标位置逐页向前扫描底层查询，同样经过 `FilterAsync`。
+- `TotalCount` 默认是底层查询的总数，由 `GetTotalCountAsync` 决定，每次请求只调用一次。过滤之后满足条件的总数通常不再准确，覆写它返回 `null`（未知），或者自己算出的总数。
+- 过滤后保留的比例较低时，覆写 `GetInnerPageSize(limit)` 调大每次从底层取数的条数，减少往返。
+- `limit=0` 只取总数；不传 `limit` 则返回全部。
+- HTTP、MCP、ServiceAgent 的用法与游标查询一致：`?limit=&cursor=`，MCP 工具的参数是 `cursor`/`limit`，结果里的 `hasNext`/`hasPrev` 表示是否还有下一页/上一页，生成 `Task<CursorPagedList<PostDto>> ListVisiblePostsAsync(int? authorId = null, string? cursor = null, int? limit = null)`。
+
 ## 4. MCP 工具与 Agent
 
 ```csharp

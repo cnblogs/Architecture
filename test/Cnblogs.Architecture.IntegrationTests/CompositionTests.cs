@@ -1,4 +1,6 @@
 using System.Net;
+using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
+using Cnblogs.Architecture.IntegrationTestProject.Models;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Cnblogs.Architecture.IntegrationTests;
@@ -49,5 +51,44 @@ public class CompositionTests
 
         // Assert
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CursorPagedComposition_WrapsPagedQueryAsync()
+    {
+        // Arrange
+        var builder = new WebApplicationFactory<Program>();
+
+        // Act
+        var response = await builder.CreateClient()
+            .GetFromJsonAsync<CursorPagedList<ArticleDto>>("/api/v1/articles/wrapped-by-cursor?limit=2");
+
+        // Assert
+        Assert.NotNull(response);
+        Assert.Equal([1], response.Items.Select(x => x.Id));
+        Assert.Equal(1, response.TotalCount);
+        Assert.Null(response.NextCursor);
+        Assert.False(response.HasNext);
+        Assert.Null(response.PrevCursor);
+        Assert.False(response.HasPrev);
+    }
+
+    [Fact]
+    public async Task CursorPagedComposition_PrevCursor_ReturnsItemsBeforeCursorAsync()
+    {
+        // Arrange
+        var builder = new WebApplicationFactory<Program>();
+
+        // Act — the only article lies before offset 1, so it makes up the whole previous page.
+        var response = await builder.CreateClient()
+            .GetFromJsonAsync<CursorPagedList<ArticleDto>>("/api/v1/articles/wrapped-by-cursor?limit=1&cursor=-1");
+
+        // Assert
+        Assert.NotNull(response);
+        Assert.Equal([1], response.Items.Select(x => x.Id));
+        Assert.Null(response.PrevCursor);
+        Assert.False(response.HasPrev);
+        Assert.Equal("1", response.NextCursor);
+        Assert.True(response.HasNext);
     }
 }

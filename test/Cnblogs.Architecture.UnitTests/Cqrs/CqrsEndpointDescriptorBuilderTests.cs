@@ -22,6 +22,12 @@ public class CqrsEndpointDescriptorBuilderTests
         public string? OrderByString { get; init; }
     }
 
+    public record CursorPagedSampleQuery(int? AuthorId = null, int? Limit = null, string? Cursor = null)
+        : ICursorPagedQuery<SampleDto>;
+
+    public record ListSamplesByCursorComposition(string? Keyword = null, int? Limit = null, string? Cursor = null)
+        : ICursorPagedComposition<SampleDto>;
+
     public record CreatePayload(string Title);
     public record UpdatePayload(bool NeedError);
 
@@ -185,6 +191,58 @@ public class CqrsEndpointDescriptorBuilderTests
 
         // Assert
         Assert.Equal(ResponseShape.PagedList, descriptor.ResponseShape);
+    }
+
+    [Fact]
+    public void Build_CursorPagedListQueryResponseType_ResponseShapeIsCursorPagedList()
+    {
+        // Arrange
+        static CursorPagedSampleQuery Handler([AsParameters] CursorPagedSampleQuery q) => q;
+
+        // Act
+        var descriptor = CqrsEndpointDescriptorBuilder.Build(
+            Handler,
+            "GET",
+            "samples/cursor",
+            isQuery: true,
+            typeof(CursorPagedSampleQuery),
+            typeof(CursorPagedList<SampleDto>),
+            errorType: null);
+
+        // Assert — limit and cursor are plain query parameters, no custom binder or body is involved.
+        Assert.Equal(ResponseShape.CursorPagedList, descriptor.ResponseShape);
+        var limit = Assert.Single(descriptor.Parameters, p => p.Name == nameof(CursorPagedSampleQuery.Limit));
+        Assert.Equal(ParameterSource.Query, limit.Source);
+        Assert.Equal(typeof(int?), limit.ClrType);
+        var cursor = Assert.Single(descriptor.Parameters, p => p.Name == nameof(CursorPagedSampleQuery.Cursor));
+        Assert.Equal(ParameterSource.Query, cursor.Source);
+        Assert.Equal(typeof(string), cursor.ClrType);
+    }
+
+    [Fact]
+    public void Build_CursorPagedComposition_ResponseShapeIsCursorPagedList()
+    {
+        // Arrange — MapComposition<T> synthesizes an [AsParameters] delegate, mirror it so the properties are expanded.
+        static ListSamplesByCursorComposition Handler([AsParameters] ListSamplesByCursorComposition composition) => composition;
+
+        // Act
+        var descriptor = CqrsEndpointDescriptorBuilder.Build(
+            Handler,
+            "GET",
+            "samples/composed",
+            isQuery: true,
+            typeof(ListSamplesByCursorComposition),
+            typeof(CursorPagedList<SampleDto>),
+            errorType: null);
+
+        // Assert
+        Assert.Equal(ResponseShape.CursorPagedList, descriptor.ResponseShape);
+        var limit = Assert.Single(descriptor.Parameters, p => p.Name == nameof(ListSamplesByCursorComposition.Limit));
+        Assert.Equal(ParameterSource.Query, limit.Source);
+        Assert.Equal(typeof(int?), limit.ClrType);
+        var cursor = Assert.Single(descriptor.Parameters, p => p.Name == nameof(ListSamplesByCursorComposition.Cursor));
+        Assert.Equal(ParameterSource.Query, cursor.Source);
+        Assert.Equal(typeof(string), cursor.ClrType);
     }
 
     [Fact]
