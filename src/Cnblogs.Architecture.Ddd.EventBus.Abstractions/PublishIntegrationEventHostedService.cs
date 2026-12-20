@@ -42,46 +42,72 @@ public sealed partial class PublishIntegrationEventHostedService : BackgroundSer
         var watch = new Stopwatch();
         var failureCounter = 0;
         var successCounter = 0;
-        using var normalTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(_options.Interval));
-        using var failedTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(_options.DowngradeInterval));
-        var currentTimer = normalTimer;
-        var downgraded = false;
-        while (await currentTimer.WaitForNextTickAsync(stoppingToken))
+        var normalInterval = TimeSpan.FromMilliseconds(_options.Interval);
+        var downgradedInterval = TimeSpan.FromMilliseconds(_options.DowngradeInterval);
+
+        // The downgraded timer is created when the downgrade happens. Check its interval here, so that an invalid one
+        // fails the service on start the way an invalid Interval does, instead of failing at the downgrade.
+        if (downgradedInterval <= TimeSpan.Zero)
         {
-            try
+            throw new ArgumentOutOfRangeException(
+                nameof(EventBusOptions.DowngradeInterval),
+                downgradedInterval,
+                "The downgraded interval must be greater than zero.");
+        }
+
+        // A timer starts when it is created, so every attempt after a downgrade or a recovery comes one interval after
+        // the switch. A timer created at start would fire at its next tick instead, which can be right away.
+        var currentTimer = new PeriodicTimer(normalInterval);
+        var downgraded = false;
+        try
+        {
+            while (await currentTimer.WaitForNextTickAsync(stoppingToken))
             {
-                watch.Restart();
-                var sent = await PublishEventAsync();
-                watch.Stop();
-                var afterCount = _eventBuffer.Count;
-                if (sent > 0)
+                try
                 {
-                    successCounter++;
-                    LogEventsPublished(sent, watch.ElapsedMilliseconds, afterCount);
+                    watch.Restart();
+                    var sent = await PublishEventAsync();
+                    watch.Stop();
+                    var afterCount = _eventBuffer.Count;
+                    if (sent > 0)
+                    {
+                        successCounter++;
+                        LogEventsPublished(sent, watch.ElapsedMilliseconds, afterCount);
+                    }
+                }
+                catch (Exception e)
+                {
+                    failureCounter++;
+                    LogPublishEventFailed(e, _eventBuffer.Count, failureCounter);
+                }
+
+                if (downgraded == false && failureCounter >= _options.FailureCountBeforeDowngrade)
+                {
+                    LogIntegrationEventPublisherDowngraded();
+                    downgraded = true;
+                    UseTimer(downgradedInterval);
+                    successCounter = 0;
+                }
+
+                // Empty cycles do not count, only cycles that published events prove the provider is reachable again.
+                if (downgraded && successCounter >= _options.SuccessCountBeforeRecover)
+                {
+                    downgraded = false;
+                    UseTimer(normalInterval);
+                    failureCounter = 0;
+                    LogIntegrationEventPublisherRecoveredFromDowngrade();
                 }
             }
-            catch (Exception e)
-            {
-                failureCounter++;
-                LogPublishEventFailed(e, _eventBuffer.Count, failureCounter);
-            }
+        }
+        finally
+        {
+            currentTimer.Dispose();
+        }
 
-            if (downgraded == false && failureCounter >= _options.FailureCountBeforeDowngrade)
-            {
-                LogIntegrationEventPublisherDowngraded();
-                downgraded = true;
-                currentTimer = failedTimer;
-                successCounter = 0;
-            }
-
-            // Empty cycles do not count, only cycles that published events prove the provider is reachable again.
-            if (downgraded && successCounter >= _options.SuccessCountBeforeRecover)
-            {
-                downgraded = false;
-                currentTimer = normalTimer;
-                failureCounter = 0;
-                LogIntegrationEventPublisherRecoveredFromDowngrade();
-            }
+        void UseTimer(TimeSpan interval)
+        {
+            currentTimer.Dispose();
+            currentTimer = new PeriodicTimer(interval);
         }
     }
 

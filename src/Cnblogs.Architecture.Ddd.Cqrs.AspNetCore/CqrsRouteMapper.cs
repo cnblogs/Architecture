@@ -625,6 +625,12 @@ public static class CqrsRouteMapper
                 builder.Produces(404, responseType);
             }
 
+            // A request that validates itself fails with 400 before its handler runs.
+            if (typeof(IValidatable).IsAssignableFrom(requestType))
+            {
+                builder.Produces(400);
+            }
+
             return builder;
         }
     }

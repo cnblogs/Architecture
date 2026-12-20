@@ -58,6 +58,7 @@ v1.MapQuery<ListArticlesQuery<ArticleDto>>("articles");
 v1.MapQuery<ListArticlesQuery<ArticleDto>>("articles/page:{pageIndex}-{pageSize}");
 v1.MapQuery<ListArticlesByCursorQuery<ArticleDto>>("articles/by-cursor");
 v1.MapQuery<GetLongToStringQuery>("long-to-string/{id:long}");
+v1.MapQuery<GetValidatedArticleQuery>("validated-articles/{id:int}");
 v1.MapCommand<CreateLongToStringCommand>("long-to-string");
 v1.MapCommand("articles", ([FromBody] CreateArticlePayload payload) => new CreateArticleCommand(payload.Title));
 v1.MapCommand(
@@ -90,6 +91,7 @@ v1.MapProcedure(
     HttpMethod.Put);
 v1.MapComposition<GetStringComposition>("orchestration/strings/{stringId:int}", enableHead: true);
 v1.MapComposition<ListArticlesByCursorComposition>("articles/wrapped-by-cursor");
+v1.MapComposition<GetValidatedArticleComposition>("orchestration/articles/{id:int}");
 
 app.Subscribe<TestIntegrationEvent>();
 
@@ -110,6 +112,14 @@ articles.MapMcpTool(
     "create",
     (ClaimsPrincipal _, string title) => new CreateArticleCommand(title),
     "Create an article.");
+// Failures are reported with isError: true, the validation errors of a Query or Composition included.
+articles.MapMcpTool(
+    "update",
+    (int id, bool needValidationError = false, bool needExecutionError = false)
+        => new UpdateCommand(id, needValidationError, needExecutionError),
+    "Update a string.");
+articles.MapMcpTool<GetValidatedArticleQuery>("get_validated");
+articles.MapMcpTool<GetValidatedArticleComposition>("get_validated_composition");
 // ClaimsPrincipal and DI-registered services are resolved by the framework and hidden from the tool schema, so the model
 // can neither see nor forge them.
 articles.MapMcpTool(

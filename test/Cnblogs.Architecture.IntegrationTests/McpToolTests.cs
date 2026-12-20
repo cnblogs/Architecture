@@ -80,6 +80,78 @@ public class McpToolTests
     }
 
     [Fact]
+    public async Task CallTool_CommandFailedValidation_IsErrorAsync()
+    {
+        // Arrange
+        var builder = new WebApplicationFactory<Program>();
+        var client = builder.CreateClient();
+
+        // Act
+        var result = await CallToolRawAsync(client, "articles_update", """{"id":1,"needValidationError":true}""");
+
+        // Assert — a failed command is an error result, carrying the field errors for the model to correct them.
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        var error = GetError(result);
+        Assert.Equal("validation", error.GetProperty("error").GetString());
+        Assert.Equal(
+            "need validation error",
+            error.GetProperty("fields").GetProperty("NeedValidationError")[0].GetString());
+    }
+
+    [Fact]
+    public async Task CallTool_CommandFailedWithErrorCode_IsErrorAsync()
+    {
+        // Arrange
+        var builder = new WebApplicationFactory<Program>();
+        var client = builder.CreateClient();
+
+        // Act
+        var result = await CallToolRawAsync(client, "articles_update", """{"id":1,"needExecutionError":true}""");
+
+        // Assert
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        var error = GetError(result);
+        Assert.Equal("DefaultError", error.GetProperty("error").GetString());
+    }
+
+    [Theory]
+    [InlineData("articles_get_validated")]
+    [InlineData("articles_get_validated_composition")]
+    public async Task CallTool_InvalidValidatableRequest_IsErrorAsync(string toolName)
+    {
+        // Arrange
+        var builder = new WebApplicationFactory<Program>();
+        var client = builder.CreateClient();
+
+        // Act
+        var result = await CallToolRawAsync(client, toolName, """{"id":0}""");
+
+        // Assert — the request validated itself, the model is told which argument to fix.
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        var error = GetError(result);
+        Assert.Equal("validation", error.GetProperty("error").GetString());
+        Assert.Equal("Id must be greater than 0.", error.GetProperty("fields").GetProperty("Id")[0].GetString());
+    }
+
+    [Theory]
+    [InlineData("articles_get_validated")]
+    [InlineData("articles_get_validated_composition")]
+    public async Task CallTool_ValidValidatableRequest_ReturnsViewAsync(string toolName)
+    {
+        // Arrange
+        var builder = new WebApplicationFactory<Program>();
+        var client = builder.CreateClient();
+
+        // Act
+        var result = await CallToolRawAsync(client, toolName, """{"id":1}""");
+
+        // Assert — isError is omitted for a successful call, the view is returned as before.
+        Assert.False(result.TryGetProperty("isError", out _));
+        var view = JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!).RootElement;
+        Assert.Equal(1, view.GetProperty("id").GetInt32());
+    }
+
+    [Fact]
     public async Task CallTool_CursorPagedComposition_ExposesOptionalCursorAndLimitAsync()
     {
         // Arrange
@@ -193,9 +265,19 @@ public class McpToolTests
     /// <summary>Calls a tool and parses the JSON text it returns.</summary>
     private static async Task<JsonElement> CallToolAsync(HttpClient client, string name, string arguments)
     {
-        var result = await PostMcpAsync(client, "tools/call", $$"""{"name":"{{name}}","arguments":{{arguments}}}""");
+        var result = await CallToolRawAsync(client, name, arguments);
         return JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!).RootElement;
     }
+
+    /// <summary>Calls a tool and returns the raw JSON-RPC result, <c>isError</c> included.</summary>
+    private static async Task<JsonElement> CallToolRawAsync(HttpClient client, string name, string arguments)
+    {
+        return await PostMcpAsync(client, "tools/call", $$"""{"name":"{{name}}","arguments":{{arguments}}}""");
+    }
+
+    /// <summary>Parses the error JSON carried by an error tool result.</summary>
+    private static JsonElement GetError(JsonElement result)
+        => JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!).RootElement;
 
     private static async Task<JsonElement> PostMcpAsync(HttpClient client, string method, string parameters)
     {

@@ -69,4 +69,18 @@ public class TestController(IMediator mediator) : ApiControllerBase
             await mediator.Send(new UpdateStringProcedure(id, payload.NeedValidationError, payload.NeedExecutionError));
         return HandleProcedureResponse(response);
     }
+
+    // The query validates itself in the pipeline, an invalid id throws RequestValidationException before the handler runs.
+    [HttpGet("validated-articles/{id:int}")]
+    public async Task<IActionResult> GetValidatedArticleAsync(int id)
+    {
+        var article = await mediator.Send(new GetValidatedArticleQuery(id));
+        return article is null ? NotFound() : Ok(article);
+    }
+
+    [HttpGet("orchestration/validated-articles/{id:int}")]
+    public async Task<ArticleDto?> GetValidatedArticleCompositionAsync(int id)
+    {
+        return await mediator.Send(new GetValidatedArticleComposition(id));
+    }
 }

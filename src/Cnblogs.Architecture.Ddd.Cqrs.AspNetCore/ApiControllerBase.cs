@@ -9,17 +9,20 @@ namespace Cnblogs.Architecture.Ddd.Cqrs.AspNetCore;
 /// <summary>
 ///     A base class for an API controller with methods that return <see cref="IActionResult"/> based ons <see cref="CommandResponse{TError}"/>.
 /// </summary>
+/// <remarks>
+///     A <see cref="RequestValidationException" /> thrown by a Query or Composition that failed validation is mapped to
+///     an error response by <see cref="RequestValidationExceptionFilter" />, other exceptions are left to the application.
+/// </remarks>
 [ApiController]
+[TypeFilter<RequestValidationExceptionFilter>]
 public class ApiControllerBase : ControllerBase
 {
-    private CqrsHttpOptions? _cqrsHttpOptions;
-
     private CqrsHttpOptions CqrsHttpOptions
     {
         get
         {
-            _cqrsHttpOptions ??= HttpContext.RequestServices.GetRequiredService<IOptions<CqrsHttpOptions>>().Value;
-            return _cqrsHttpOptions;
+            field ??= HttpContext.RequestServices.GetRequiredService<IOptions<CqrsHttpOptions>>().Value;
+            return field;
         }
     }
 
