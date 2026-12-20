@@ -228,7 +228,7 @@ public class InvoiceError : Enumeration
 
 | 行为 | 触发条件 | 效果 |
 | --- | --- | --- |
-| `ValidationBehavior` | 请求实现 `IValidatable` | 调用 `Validate(ValidationErrors)`，有错误则直接返回 400，Handler 不执行 |
+| `ValidationBehavior` | 请求实现 `IValidatable` | 调用 `Validate(ValidationErrors)`，有错误则 Handler 不执行：响应是 `IValidationResponse`（命令、Procedure）时把错误放进响应（HTTP 400），否则抛 `RequestValidationException`（HTTP 400，MCP 工具 `isError: true`） |
 | `LoggingBehavior` | 所有请求 | Debug 级记录请求进入/完成 |
 | `CacheableRequestBehavior` | 请求实现 `ICachableRequest`（需 `AddHybridQueryCache()`） | 按 `CacheKey()` 走 HybridCache；本地/远端行为与过期时间由请求自己声明 |
 | `LockableRequestBehavior` | 请求实现 `ILockableRequest`（需注册锁提供器） | 分布式锁包裹 Handler；抢锁失败返回 `IsConcurrentError = true`（HTTP 429） |
@@ -251,6 +251,8 @@ public record AddEntityCommand(string Name, bool ValidateOnly = false)
 ```
 
 需要查库的逻辑校验放在 Handler 里，失败返回 `CommandResponse.Fail(errorCode)`。
+
+`IValidatable` 不限于命令。Query、Composition 的响应不是 `CommandResponse`，装不下校验错误，所以校验失败时管道抛出 `RequestValidationException`：`MapQuery`/`MapComposition` 把它映射为 400（与命令的校验失败同一套错误形态），MCP 工具返回 `isError: true`。继承 `ApiControllerBase` 的控制器由它的异常过滤器映射为 400，其它进程内直接 `Send` 的调用方需要自己处理这个异常。校验在管道最外层执行、先于缓存，失败的请求不会写入缓存。按约定查询不实现 `IValidatable`（见“查询不报错”），需要把非法参数明确报给调用方时（例如 MCP 工具要让模型知道哪个参数错了）才用它。
 
 ### 缓存：ICachableRequest
 
@@ -389,7 +391,7 @@ v1.MapComposition<PostDetailComposition>("posts/{postId:long}/detail");  // 只�
 
 游标分页的组合有现成基类 `CursorPagedCompositionHandlerBase<TComposition, TQuery, TElement>`：继承后实现 `CreatePageQuery` 返回已有的分页查询，需要过滤时覆写 `FilterAsync`；`TotalCount` 默认是底层查询的总数，可以覆写 `GetTotalCountAsync` 返回 `null`（未知）或其他值。游标是底层查询已被消费的条数，回传 `prevCursor`（负数）时从该位置逐页向前扫描。
 
-`ICqrsAgent` 也实现了 `IOrchestration`：Agent 自己就是编排器，所以 Procedure/Composition 不会暴露成 Agent 的工具，但可以用 `MapMcpTool<T>` 暴露成 MCP 工具。
+`ICqrsAgent` 也实现了 `IOrchestration`：Agent 自己就是编排器，所以 Procedure/Composition 不会暴露成 Agent 的工具，但可以用 `MapMcpTool<T>` 暴露成 MCP 工具。工具调用失败时（命令失败、Procedure 的步骤失败、校验失败）返回 `isError: true`，`content` 里是描述错误的 JSON；查不到仍是普通结果。
 
 详见 [How-to：编排命令与查询](how-to/orchestrate-commands.md)。
 

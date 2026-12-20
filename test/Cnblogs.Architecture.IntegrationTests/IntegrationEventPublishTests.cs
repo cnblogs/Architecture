@@ -18,7 +18,7 @@ public class IntegrationEventPublishTests
     {
         // Arrange
         const string data = "hello";
-        var builder = CreateBuilder(out var eventBusMock);
+        await using var builder = CreateBuilder(out var eventBusMock);
         var probe = new PublishProbe();
         probe.MakeAvailable();
         probe.Configure(eventBusMock);
@@ -40,12 +40,12 @@ public class IntegrationEventPublishTests
     {
         // Arrange — the provider keeps failing, the first failure downgrades the publisher to its downgraded interval.
         const string data = "hello";
-        var builder = CreateBuilder(
+        await using var builder = CreateBuilder(
             out var eventBusMock,
             o =>
             {
                 o.FailureCountBeforeDowngrade = 1;
-                o.DowngradeInterval = 3000;
+                o.DowngradeInterval = 4000;
             });
         var probe = new PublishProbe();
         probe.Configure(eventBusMock);
@@ -56,13 +56,16 @@ public class IntegrationEventPublishTests
             new CreatePayload(false, data));
         await WaitUntilAsync(() => probe.AttemptCount == 3, TimeSpan.FromSeconds(20));
 
-        // Assert — the attempts after the downgrade follow the downgraded interval, without it they would be one normal
-        // interval (about one second) apart. The first attempt is left out on purpose: it happens on the first normal tick
-        // after the event arrives, so its distance to the downgraded ticks depends on how long the request took, while the
-        // downgraded timer counts from the service start.
+        // Assert — the downgrade restarts the clock, so every attempt after the first one comes one downgraded interval
+        // after the one before, whatever the moment the event arrived at. Without the downgrade they would be one normal
+        // interval (about one second) apart.
         Assert.True(response.IsSuccessStatusCode);
-        var gap = probe.GetElapsedBetweenAttempts(1, 2);
-        Assert.True(gap >= TimeSpan.FromMilliseconds(2500), $"The third attempt came {gap} after the second one.");
+        foreach (var (first, second) in new[] { (0, 1), (1, 2) })
+        {
+            var gap = probe.GetElapsedBetweenAttempts(first, second);
+            Assert.True(gap >= TimeSpan.FromMilliseconds(2500), $"Attempt {second + 1} came {gap} after attempt {first + 1}.");
+        }
+
         Assert.Empty(probe.PublishedEvents);
     }
 
@@ -72,7 +75,7 @@ public class IntegrationEventPublishTests
         // Arrange — the application runs like in production in this test suite, so the exception is not turned into an
         // error page and reaches the test client as-is.
         const string data = "hello";
-        var builder = CreateBuilder(
+        await using var builder = CreateBuilder(
             out var eventBusMock,
             o =>
             {
@@ -99,7 +102,7 @@ public class IntegrationEventPublishTests
     {
         // Arrange
         const string data = "hello";
-        var builder = CreateBuilder(out var eventBusMock, o => o.MaximumBatchSize = 1);
+        await using var builder = CreateBuilder(out var eventBusMock, o => o.MaximumBatchSize = 1);
         var probe = new PublishProbe();
         probe.MakeAvailable();
         probe.Configure(eventBusMock);
@@ -126,7 +129,7 @@ public class IntegrationEventPublishTests
         // the publisher, while the event waits in the buffer. Waiting for the attempt itself instead of a fixed delay
         // guarantees the provider keeps failing until the downgrade happened.
         const string data = "hello";
-        var builder = CreateBuilder(
+        await using var builder = CreateBuilder(
             out var eventBusMock,
             o =>
             {

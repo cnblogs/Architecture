@@ -1,3 +1,5 @@
+using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
+
 using MediatR;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +24,15 @@ internal static class CqrsToolDispatcher
     {
         using var scope = services.CreateScope();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
-        var response = await mediator.Send(request!, cancellationToken);
-        return CqrsResponseMarshaler.Marshal(response);
+        try
+        {
+            var response = await mediator.Send(request!, cancellationToken);
+            return CqrsResponseMarshaler.Marshal(response);
+        }
+        catch (RequestValidationException e)
+        {
+            // A Query or Composition validated itself and its response can not carry the errors.
+            return CqrsResponseMarshaler.ToErrorResult(e.Response);
+        }
     }
 }

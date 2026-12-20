@@ -70,12 +70,20 @@ public partial class CommandEndpointHandler(
             return Results.NoContent();
         }
 
-        return HandleErrorCommandResponse(commandResponse, context.HttpContext);
+        return HandleErrorCommandResponse(_options, commandResponse, context.HttpContext);
     }
 
-    private IResult HandleErrorCommandResponse(CommandResponse response, HttpContext context)
+    /// <summary>
+    ///     Map a failed <see cref="CommandResponse"/> to an HTTP response, the way it is reported is decided by
+    ///     <see cref="CqrsHttpOptions.CommandErrorResponseType"/>.
+    /// </summary>
+    /// <param name="options">The CQRS HTTP options.</param>
+    /// <param name="response">The failed response.</param>
+    /// <param name="context">The HTTP context of the request.</param>
+    /// <returns>The HTTP result.</returns>
+    internal static IResult HandleErrorCommandResponse(CqrsHttpOptions options, CommandResponse response, HttpContext context)
     {
-        var errorResponseType = _options.CommandErrorResponseType;
+        var errorResponseType = options.CommandErrorResponseType;
         if (context.Request.Headers.Accept.Contains("application/cqrs")
             || context.Request.Headers.Accept.Contains("application/cqrs-v2"))
         {
@@ -87,10 +95,10 @@ public partial class CommandEndpointHandler(
             ErrorResponseType.PlainText => HandleErrorCommandResponseWithPlainText(response),
             ErrorResponseType.ProblemDetails => HandleErrorCommandResponseWithProblemDetails(response),
             ErrorResponseType.Cqrs => HandleErrorCommandResponseWithCqrs(response),
-            ErrorResponseType.Custom => _options.CustomCommandErrorResponseMapper?.Invoke(response, context)
+            ErrorResponseType.Custom => options.CustomCommandErrorResponseMapper?.Invoke(response, context)
                                         ?? HandleErrorCommandResponseWithPlainText(response),
             _ => throw new ArgumentOutOfRangeException(
-                $"Unsupported CommandErrorResponseType: {_options.CommandErrorResponseType}")
+                $"Unsupported CommandErrorResponseType: {options.CommandErrorResponseType}")
         };
     }
 

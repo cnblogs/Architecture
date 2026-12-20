@@ -116,7 +116,7 @@ public sealed class GetPostDetailCompositionHandler(ISender sender, IUserService
 v1.MapComposition<GetPostDetailComposition>("posts/{postId:long}/detail");
 ```
 
-- 响应直接是 `TView`：没有 `TError`，不做校验，返回 `null` 时是 404，与 `IQuery<TView>` 一致。列表形态的组合返回空集合，不要返回 `null`。
+- 响应直接是 `TView`：没有 `TError`，返回 `null` 时是 404，与 `IQuery<TView>` 一致。列表形态的组合返回空集合，不要返回 `null`。需要校验入参时实现 `IValidatable`：校验失败时 Handler 不执行，HTTP 返回 400（与命令的校验失败一致），MCP 工具返回 `isError: true`，进程内调用则抛出 `RequestValidationException`（继承 `ApiControllerBase` 的控制器会把它映射为 400）。
 - `MapComposition<T>` 的用法与 `MapQuery<T>` 相同：`[AsParameters]` 绑定，支持 `MapNullableRouteParameter.Enable` 和 `enableHead`。
 - 它继承了 `IEnrichableRequest`，Enricher 照常生效；也可以实现 `ICachableRequest`。组合要调用多个数据源，是最值得加缓存的一类请求。
 
@@ -170,6 +170,7 @@ invoices.MapMcpTool<GetPostDetailComposition>("detail");
 ```
 
 - `MapMcpTool<T>` 对 Procedure 和 Composition 同样可用。步骤失败时报告的是该步骤的错误，Composition 工具标注为只读。
+- 失败的调用返回 `isError: true` 的工具结果（命令失败、Procedure 的步骤失败、校验失败），`content` 里是描述错误的 JSON，例如校验失败是 `{"error":"validation","message":"Id 必须大于 0","fields":{"Id":["Id 必须大于 0"]}}`，模型据此修正参数。查不到仍是普通结果（`not found`）。
 - Agent 自己就是编排器（`ICqrsAgent` 实现了 `IOrchestration`），由模型决定调用哪些工具，所以 Procedure 和 Composition 不会暴露成 Agent 的工具。
 
 ## 5. ServiceAgent

@@ -115,3 +115,5 @@ public class InvoiceController(IMediator mediator) : ApiControllerBase
 ```
 
 `ApiControllerBase.HandleCommandResponse` 提供与 Minimal API 一致的 200/204/400 语义，Procedure 用 `HandleProcedureResponse`；`AddControllers().AddCqrsModelBinderProvider()` 让控制器动作也能绑定 `PagingParams`。
+
+`ApiControllerBase` 通过 `[TypeFilter<RequestValidationExceptionFilter>]` 挂了一个异常过滤器：动作里 `Send` 带 `IValidatable` 的 Query/Composition 时，校验失败抛出的 `RequestValidationException` 会被映射为 400（形态与命令的校验失败一致），其它异常不处理，仍交给应用。不继承 `ApiControllerBase` 的控制器可以自己挂同样的特性。

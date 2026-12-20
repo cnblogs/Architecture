@@ -1,4 +1,5 @@
-﻿using MediatR;
+﻿using Cnblogs.Architecture.Ddd.Cqrs.Abstractions;
+using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 
@@ -23,7 +24,20 @@ public class QueryEndpointHandler(IMediator mediator, IOptions<CqrsHttpOptions> 
             return query;
         }
 
-        var response = await mediator.Send(query);
+        object? response;
+        try
+        {
+            response = await mediator.Send(query);
+        }
+        catch (RequestValidationException e)
+        {
+            // The request validated itself and its response can not carry the errors, report them like a command's.
+            return CommandEndpointHandler.HandleErrorCommandResponse(
+                cqrsHttpOptions.Value,
+                e.Response,
+                context.HttpContext);
+        }
+
         return response == null
             ? Results.NotFound()
             : Results.Json(response, cqrsHttpOptions.Value.DefaultJsonSerializerOptions);
