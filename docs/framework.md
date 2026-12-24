@@ -10,6 +10,7 @@
 - [DI 组装](#di-组装)
 - [API 层](#api-层)
 - [ServiceAgent](#serviceagent)
+- [后台队列（IBackgroundWorker）](#后台队列ibackgroundworker)
 - [集成事件（EventBus）](#集成事件eventbus)
 - [AgentFramework（AI 工具集成）](#agentframeworkai-工具集成)
 - [任务导航](#任务导航)
@@ -26,12 +27,12 @@
 | `Cnblogs.Architecture.Ddd.Infrastructure.FileProviders.AliyunOss` | 阿里云 OSS 文件提供器 |
 | `Cnblogs.Architecture.Ddd.Infrastructure.Dapper` / `.Dapper.Clickhouse` | Dapper 上下文抽象与 ClickHouse 模型映射 |
 | `Cnblogs.Architecture.Ddd.Infrastructure.MongoDb` | MongoDB 上下文与仓储 |
-| `Cnblogs.Architecture.Ddd.Cqrs.Abstractions` | 命令/查询接口、管道行为（校验/缓存/锁/Enricher）、`CommandResponse` |
+| `Cnblogs.Architecture.Ddd.Cqrs.Abstractions` | 命令/查询接口、管道行为（校验/缓存/锁/Enricher）、`CommandResponse`、`IBackgroundWorker` |
 | `Cnblogs.Architecture.Ddd.Cqrs.DependencyInjection` | `AddCqrs()` 及一系列链式注册扩展 |
 | `Cnblogs.Architecture.Ddd.Cqrs.EntityFramework` | EF 版分页与游标分页查询处理器基类 |
 | `Cnblogs.Architecture.Ddd.Cqrs.Dapper` / `.Dapper.Clickhouse` / `.Dapper.SqlServer` | Dapper 上下文注册扩展 |
 | `Cnblogs.Architecture.Ddd.Cqrs.MongoDb` / `.MongoDb.Analyzer` | Mongo 上下文注册、Mongo 版分页与游标分页查询处理器基类、Mongo LINQ 分析器 |
-| `Cnblogs.Architecture.Ddd.Cqrs.AspNetCore` | Minimal API 端点映射、错误响应约定、API 版本 |
+| `Cnblogs.Architecture.Ddd.Cqrs.AspNetCore` | Minimal API 端点映射、错误响应约定、API 版本、后台队列默认实现 |
 | `Cnblogs.Architecture.Ddd.Cqrs.ServiceAgent` | 强类型 HTTP 客户端基类 |
 | `Cnblogs.Architecture.ServiceAgent.Design` | dotnet-cnb 生成 ServiceAgent 所需的设计时导出器 |
 | `Cnblogs.Architecture.Ddd.EventBus.Abstractions` / `.Dapr` | 集成事件、内存缓冲、Dapr pub/sub |
@@ -328,6 +329,7 @@ builder.Services.AddCqrs(typeof(GetArticleQuery).Assembly, typeof(CreateArticleC
     .AddEventBus(o => o.UseDapr("myapp"))
     .AddHybridQueryCache()
     .AddEnrichers()
+    .AddBackgroundWorker()
     .AddRedLockDistributionLock(builder.Configuration)
     .AddDefaultDateTimeAndRandomProvider();
 ```
@@ -342,6 +344,7 @@ builder.Services.AddCqrs(typeof(GetArticleQuery).Assembly, typeof(CreateArticleC
 | `AddDistributionLock<T>()` / `AddRedLockDistributionLock(config)` | 启用分布式锁管道 |
 | `AddDefaultFileProvider()` / `AddFileProvider<T>()` / `AddFileDeliveryProvider<T>()` | 文件提供器 |
 | `AddEventBus(o => ...)` | 集成事件总线（见下文） |
+| `AddBackgroundWorker()` | 后台队列：排队执行请求，按去重键合并重复的请求，可按键查询状态和取消（见下文） |
 | `AddAgentFramework()` | AI 工具集成（见下文） |
 | `UseProblemDetails()` / `UseCustomCommandErrorResponseMapper(...)` | 命令错误响应格式 |
 | `AddLongToStringJsonConverter()` | `long` 序列化为 JSON 字符串（避免前端精度丢失） |
@@ -442,6 +445,40 @@ services.AddServiceAgent<IMyAppService, MyAppService>("http://myapp-api");
 
 `AddServiceAgent` 注册 Typed HttpClient，自动附加 `Accept: application/cqrs`、`X-Cqrs-Version: 2` 头，配置标准 resilience（安全方法重试最多 3 次）与可选日志。基类 `CqrsServiceAgent<TError>` 提供 `GetItemAsync` / `HasItemAsync` / `ListItemsAsync` / `ListPagedItemsAsync` / `BatchGetItemsAsync` / `Post/Put/DeleteCommandAsync`，自动处理 204/200/cqrs 信封三种响应协议。
 
+## 后台队列（IBackgroundWorker）
+
+包：`Cnblogs.Architecture.Ddd.Cqrs.Abstractions`（接口）+ `Cnblogs.Architecture.Ddd.Cqrs.AspNetCore`（默认实现）
+
+```csharp
+// Program.cs
+builder.Services.AddCqrs(typeof(CatalogCategoryCleanupHandler).Assembly)
+    .AddBackgroundWorker();
+
+// 领域事件处理器：只负责入队
+public class CatalogCategoryCleanupHandler(IBackgroundWorker backgroundWorker)
+    : IDomainEventHandler<CatalogProductDeletedDomainEvent>
+{
+    /// <inheritdoc />
+    public Task Handle(CatalogProductDeletedDomainEvent notification, CancellationToken cancellationToken)
+    {
+        return backgroundWorker.EnqueueAsync(
+            new CleanupCatalogCategoriesCommand(notification.CatalogId, notification.CategoryId),
+            $"catalog-category-cleanup:{notification.CatalogId}-{notification.CategoryId}",
+            cancellationToken);
+    }
+}
+```
+
+- 入队：`EnqueueAsync(request, deduplicationKey)` 返回 `BackgroundJobEnqueueResult`（去重键 + 是否入队）。`request` 是普通的 CQRS 请求（通常是命令），不需要实现额外的接口。
+- 去重键：队列中已有带着相同键的任务在等待时，本次不入队（`Enqueued` 为 `false`）。键需要在队列内唯一，建议带上业务前缀；不传时自动生成一个 GUID 并随结果返回。
+- 查询：`GetJob(key)` 返回 `BackgroundJobInfo`（状态、请求、入队/开始/结束时间、失败原因），状态为 `Waiting` → `Running` → `Succeeded` / `Failed` / `Cancelled`。任务结束后默认保留 5 分钟供查询。
+- 取消：`TryCancel(key)` 尽可能取消。等待中的任务不再执行；执行中的任务收到取消信号，是否停下来取决于处理器是否响应 `CancellationToken`。
+- 执行：严格依次，顺序与入队顺序一致；每个请求一个新的 DI 作用域，经 `IMediator.Send` 走与 HTTP 相同的管道。响应被丢弃，失败的 `CommandResponse` 记 Warning，处理器抛异常记 Error 并继续执行下一个。
+- 容量：队列最多等待 1000 个请求（`AddBackgroundWorker(o => o.Capacity = ...)`），满了以后入队会等待空位，不会丢请求或抛异常。
+- 限制：队列在进程内，不持久化，进程重启时未执行的请求丢失；多实例部署时各实例独立，去重、查询和取消都只在实例内生效。需要跨实例互斥时，让该命令同时实现 `ILockableRequest`。
+
+详见 [How-to：把请求放到后台执行](how-to/run-background-jobs.md)。
+
 ## 集成事件（EventBus）
 
 包：`Cnblogs.Architecture.Ddd.EventBus.Abstractions`（+ `.Dapr`）
@@ -497,5 +534,6 @@ app.MapAgent<ArticlesAgent>("/agents/articles");   // POST { "prompt": "..." }
 | 暴露 HTTP API（路由风格、版本、错误响应） | [expose-api](how-to/expose-api.md) |
 | 生成与使用 ServiceAgent | [setup-service-agent](how-to/setup-service-agent.md) |
 | 给查询加缓存与失效 | [cache-queries](how-to/cache-queries.md) |
+| 把请求放到后台执行（去重、状态查询、取消） | [run-background-jobs](how-to/run-background-jobs.md) |
 | 用 Enricher 聚合外部数据 | [enrich-query-results](how-to/enrich-query-results.md) |
 | 发布/订阅集成事件 | [publish-integration-events](how-to/publish-integration-events.md) |
