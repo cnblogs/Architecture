@@ -25,6 +25,7 @@ builder.Services.AddCqrs(Assembly.GetExecutingAssembly(), typeof(TestIntegration
     .AddDefaultIdProvider(0)
     .AddEventBus(o => o.UseDapr(Constants.AppName))
     .AddEnrichers()
+    .AddBackgroundWorker()
     .AddAgentFramework()
     .AddMcp()
     .AddDefaultDateTimeAndRandomProvider();
@@ -33,6 +34,9 @@ builder.Services.AddControllers().AddCqrsModelBinderProvider().AddLongToStringJs
 
 // Injected into the MCP tool factory below, like an application service would be.
 builder.Services.AddScoped<ITenantProvider, RequestTenantProvider>();
+
+// Filled by the background jobs below, read by the executions query.
+builder.Services.AddSingleton<BackgroundJobExecutionStore>();
 
 builder.Services.AddCnblogsApiVersioning();
 
@@ -68,6 +72,14 @@ v1.MapCommand(
     "strings/{id:int}",
     (int id, UpdatePayload payload) => new UpdateCommand(id, payload.NeedValidationError, payload.NeedExecutionError));
 v1.MapCommand<DeleteCommand>("strings/{id:int}");
+
+// background worker: the enqueue command queues requests and returns the deduplication key, the queries report
+// the status of one job and which jobs executed
+v1.MapPostCommand(
+    "background-jobs:enqueue",
+    (EnqueueBackgroundJobsPayload payload) => new EnqueueBackgroundJobsCommand(payload.Count, payload.Key));
+v1.MapQuery<GetBackgroundJobQuery>("background-jobs/{deduplicationKey}");
+v1.MapQuery<GetBackgroundJobExecutionsQuery>("background-jobs/executions");
 
 // v2 mirrors part of the v1 surface, so generated agents exercise the multi-version split path.
 var v2 = apis.MapGroup("/api/v{version:apiVersion}").HasApiVersion(2);

@@ -19,6 +19,7 @@
 - **Web 层编排**：`IProcedure`/`IComposition` 在 Command/Query 之上组合多用例（`IOrchestration`），失败步骤原样透传；Command/Query 的 Handler 之间不互相调用
 - **ServiceAgent 代码生成**：`dotnet-cnb` 工具从真实端点导出契约，生成强类型 HTTP 客户端 NuGet 包，消费方不再手写 HttpClient
 - **集成事件**：基于 Dapr pub/sub 的跨服务事件，进程内缓冲、批量发布、失败自动降级重试
+- **后台队列**：`IBackgroundWorker` 把命令排入进程内队列依次执行，按去重键合并重复的请求，可以按键查询状态和取消，每个请求在独立作用域里走完整的 CQRS 管道
 - **AI 工具集成**：`[AgentTool]` 标记的命令/查询自动生成为 Microsoft Agent Framework 工具，复用与 HTTP 相同的管道
 - **常用组件**：HybridCache 混合缓存（L1 内存 + L2 Redis）、RedLock 分布式锁、阿里云 OSS 文件提供器、ClickHouse 批量写入
 
@@ -51,7 +52,8 @@ v1.MapCommand("articles", ([FromBody] CreateArticlePayload p)  // POST /api/v1/a
   [生成与使用 ServiceAgent](docs/how-to/setup-service-agent.md)、
   [查询缓存](docs/how-to/cache-queries.md)、
   [用 Enricher 聚合外部数据](docs/how-to/enrich-query-results.md)、
-  [发布与订阅集成事件](docs/how-to/publish-integration-events.md)
+  [发布与订阅集成事件](docs/how-to/publish-integration-events.md)、
+  [把请求放到后台执行](docs/how-to/run-background-jobs.md)
 
 ## License
 

@@ -8,6 +8,7 @@
       Cnblogs.Architecture.Ddd.Cqrs.Abstractions.IQuery
       Cnblogs.Architecture.Ddd.Cqrs.Abstractions.IPageableQuery
       Cnblogs.Architecture.Ddd.Cqrs.Abstractions.ICursorPagedQuery
+      Cnblogs.Architecture.Ddd.Cqrs.Abstractions.IBackgroundWorker
     </Description>
   </PropertyGroup>
 

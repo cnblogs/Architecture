@@ -8,11 +8,11 @@ _layout: landing
 
 ## [框架指南](docs/framework.md)
 
-自底向上介绍各层包提供的能力与推荐用法：Domain、Infrastructure、Application（CQRS）、DI 组装、API 层、ServiceAgent、集成事件与 AI 工具集成，附完整包总览。
+自底向上介绍各层包提供的能力与推荐用法：Domain、Infrastructure、Application（CQRS）、DI 组装、API 层、ServiceAgent、后台队列、集成事件与 AI 工具集成，附完整包总览。
 
 ## [How-to 系列](docs/how-to/define-aggregate.md)
 
-按任务查找具体做法：定义聚合根与领域事件、实现命令与查询、暴露 HTTP API、生成与使用 ServiceAgent、查询缓存、用 Enricher 聚合外部数据、发布与订阅集成事件。
+按任务查找具体做法：定义聚合根与领域事件、实现命令与查询、暴露 HTTP API、生成与使用 ServiceAgent、查询缓存、用 Enricher 聚合外部数据、发布与订阅集成事件、把请求放到后台执行。
 
 ## [快速开始](docs/framework.md#di-组装)
 
