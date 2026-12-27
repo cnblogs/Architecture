@@ -158,7 +158,7 @@ Task<TResult> GetOrCreateAsync<TResult>(
 
 ### 文件（Infrastructure.Abstractions + FileProviders.AliyunOss）
 
-`IFileProvider`（读写删文件流/字节）与 `IFileDeliveryProvider`（生成限时下载链接）。默认实现 `DefaultFileProvider` 直接访问本地文件系统；`AddAliyunOssFileProviders(config)` 注册阿里云 OSS 版本（AccessKeyId 留空时回退到 ECS RAM 角色）。
+`IFileProvider`（读写删文件流/字节）与 `IFileDeliveryProvider`（生成限时下载链接、设置文件 ACL）。`GetDownloadUrlAsync` 可传入下载时保存的文件名；`SetFileAclAsync` 通过 `FileAcl`（`Default` 继承 Bucket 权限 / `Private` / `PublicRead`）设置访问权限，不支持 ACL 的实现默认抛 `NotSupportedException`。默认实现 `DefaultFileProvider` 直接访问本地文件系统；`AddAliyunOssFileProviders(config)` 注册阿里云 OSS 版本（AccessKeyId 留空时回退到 ECS RAM 角色）。
 
 ### Dapper 与 ClickHouse
 
