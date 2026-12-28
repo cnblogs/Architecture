@@ -1,11 +1,11 @@
-﻿using Cnblogs.Architecture.Ddd.Domain.Abstractions;
+using Cnblogs.Architecture.Ddd.Domain.Abstractions;
 using Cnblogs.Architecture.TestShared;
 using Cnblogs.Architecture.UnitTests.Infrastructure.FakeObjects;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
-
+// ReSharper disable AccessToModifiedClosure
 namespace Cnblogs.Architecture.UnitTests.Infrastructure.EntityFramework;
 
 public class BaseRepositoryTests
@@ -459,5 +459,320 @@ public class BaseRepositoryTests
         await mediator.Received(entity.Posts.Count).Publish(
             Arg.Is<IDomainEvent>(d => ((FakeDomainEvent)d!).Id != 0 && ((FakeDomainEvent)d).FakeValue == 2),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SaveEntitiesAsync_DomainEventRaisedInHandler_DispatchedInSameSaveAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        TestArchiveRepository? archiveRepository = null;
+        var spy = new DomainEventMediatorSpy(
+            e =>
+            {
+                if (((FakeDomainEvent)e).FakeValue == 1)
+                {
+                    var archive = new FakeArchive();
+                    archive.AddDomainEvent(new FakeDomainEvent(1, 2));
+                    // ReSharper disable once AccessToModifiedClosure
+                    archiveRepository!.UnitOfWork.Add(archive);
+                }
+
+                return Task.CompletedTask;
+            });
+        var repository = new TestRepository(spy.Mediator, db);
+        archiveRepository = new TestArchiveRepository(spy.Mediator, db);
+        var blog = new FakeBlog();
+        blog.AddDomainEvent(new FakeDomainEvent(0, 1));
+        repository.UnitOfWork.Add(blog);
+
+        // Act
+        await repository.UnitOfWork.SaveEntitiesAsync();
+
+        // Assert
+        Assert.Equal([1, 2], spy.Published.Cast<FakeDomainEvent>().Select(x => x.FakeValue).ToList());
+        Assert.Equal(1, db.Set<FakeArchive>().Count());
+    }
+
+    [Fact]
+    public async Task AddAsync_DomainEventRaisedInHandler_DispatchedInSameSaveAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        TestArchiveRepository? archiveRepository = null;
+        var spy = new DomainEventMediatorSpy(
+            e =>
+            {
+                if (((FakeDomainEvent)e).FakeValue == 1)
+                {
+                    var archive = new FakeArchive();
+                    archive.AddDomainEvent(new FakeDomainEvent(1, 2));
+                    archiveRepository!.UnitOfWork.Add(archive);
+                }
+
+                return Task.CompletedTask;
+            });
+        var repository = new TestRepository(spy.Mediator, db);
+        archiveRepository = new TestArchiveRepository(spy.Mediator, db);
+        var blog = new FakeBlog();
+        blog.AddDomainEvent(new FakeDomainEvent(0, 1));
+
+        // Act
+        await repository.AddAsync(blog);
+
+        // Assert
+        Assert.Equal([1, 2], spy.Published.Cast<FakeDomainEvent>().Select(x => x.FakeValue).ToList());
+        Assert.Equal(1, db.Set<FakeArchive>().Count());
+    }
+
+    [Fact]
+    public async Task UpdateAsync_HandlerStagesChanges_StagedChangesSavedAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var blog = new FakeBlog();
+        db.Add(blog);
+        await db.SaveChangesAsync();
+        TestArchiveRepository? archiveRepository = null;
+        var spy = new DomainEventMediatorSpy(
+            _ =>
+            {
+                archiveRepository!.UnitOfWork.Add(new FakeArchive());
+                return Task.CompletedTask;
+            });
+        var repository = new TestRepository(spy.Mediator, db);
+        archiveRepository = new TestArchiveRepository(spy.Mediator, db);
+        blog.AddDomainEvent(new FakeDomainEvent(blog.Id, 1));
+
+        // Act
+        await repository.UpdateAsync(blog);
+
+        // Assert
+        Assert.Single(spy.Published);
+        Assert.Equal(1, db.Set<FakeArchive>().Count());
+    }
+
+    [Fact]
+    public async Task AddAsync_PlainDomainEvent_DispatchesAsync()
+    {
+        // Arrange
+        var spy = new DomainEventMediatorSpy();
+        var repository = new TestRepository(spy.Mediator, GetFakeDbContext());
+        var blog = new FakeBlog();
+        blog.AddDomainEvent(new FakePlainDomainEvent(1));
+
+        // Act
+        await repository.AddAsync(blog);
+
+        // Assert
+        Assert.Contains(spy.Published, x => x is FakePlainDomainEvent);
+    }
+
+    [Fact]
+    public async Task DeleteAsync_HardDeleteWithDomainEvent_DispatchesEventAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var blog = new FakeBlog();
+        db.Add(blog);
+        await db.SaveChangesAsync();
+        var spy = new DomainEventMediatorSpy();
+        var repository = new TestRepository(spy.Mediator, db);
+        blog.AddDomainEvent(new FakeDomainEvent(blog.Id, 1));
+
+        // Act
+        await repository.DeleteAsync(blog, softDelete: false);
+
+        // Assert
+        Assert.Single(spy.Published);
+    }
+
+    [Fact]
+    public async Task UnitOfWorkDelete_HardDeleteWithDomainEvent_DispatchesEventAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var blog = new FakeBlog();
+        db.Add(blog);
+        await db.SaveChangesAsync();
+        var spy = new DomainEventMediatorSpy();
+        var repository = new TestRepository(spy.Mediator, db);
+        blog.AddDomainEvent(new FakeDomainEvent(blog.Id, 1));
+
+        // Act
+        repository.UnitOfWork.Delete(blog);
+        await repository.UnitOfWork.SaveEntitiesAsync();
+
+        // Assert
+        Assert.Single(spy.Published);
+        Assert.False(db.Set<FakeBlog>().AsNoTracking().Any(x => x.Id == blog.Id));
+    }
+
+    [Fact]
+    public async Task UnitOfWorkDelete_SoftDelete_SetDeletedAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var blog = new FakeBlog();
+        db.Add(blog);
+        await db.SaveChangesAsync();
+        var repository = new TestRepository(Substitute.For<IMediator>(), db);
+
+        // Act
+        repository.UnitOfWork.Delete(blog, softDelete: true);
+        await repository.UnitOfWork.SaveEntitiesAsync();
+
+        // Assert
+        Assert.True(blog.Deleted);
+        Assert.True(db.Set<FakeBlog>().AsNoTracking().Single().Deleted);
+    }
+
+    [Fact]
+    public async Task UnitOfWorkDelete_SoftDeleteEntityNotSoftDeletable_ThrowAsync()
+    {
+        // Arrange
+        var repository = new TestArchiveRepository(Substitute.For<IMediator>(), GetFakeDbContext());
+
+        // Act
+        var act = () => repository.UnitOfWork.Delete(new FakeArchive(), softDelete: true);
+
+        // Assert
+        Assert.Throws<InvalidOperationException>(act);
+    }
+
+    [Fact]
+    public async Task SaveEntitiesAsync_ThroughNonGenericUnitOfWork_CommitsAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var repository = new TestRepository(Substitute.For<IMediator>(), db);
+        IUnitOfWork unitOfWork = repository.UnitOfWork;
+        repository.UnitOfWork.Add(new FakeBlog());
+
+        // Act
+        await unitOfWork.SaveEntitiesAsync();
+
+        // Assert
+        Assert.Equal(1, db.Set<FakeBlog>().Count());
+    }
+
+    [Fact]
+    public async Task UpdateAsync_HandlerRaisesDomainEventEndlessly_ThrowAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var blog = new FakeBlog();
+        db.Add(blog);
+        await db.SaveChangesAsync();
+        var spy = new DomainEventMediatorSpy(
+            _ =>
+            {
+                blog.AddDomainEvent(new FakeDomainEvent(blog.Id, 99));
+                return Task.CompletedTask;
+            });
+        var repository = new TestRepository(spy.Mediator, db);
+        blog.AddDomainEvent(new FakeDomainEvent(blog.Id, 1));
+
+        // Act
+        var act = () => repository.UpdateAsync(blog);
+
+        // Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(act);
+        Assert.Equal(10, spy.Published.Count);
+    }
+
+    [Fact]
+    public async Task SaveEntitiesAsync_CancellationToken_PassedToHandlersAsync()
+    {
+        // Arrange
+        var spy = new DomainEventMediatorSpy();
+        var repository = new TestRepository(spy.Mediator, GetFakeDbContext());
+        var blog = new FakeBlog();
+        blog.AddDomainEvent(new FakeDomainEvent(0, 1));
+        repository.UnitOfWork.Add(blog);
+        using var cts = new CancellationTokenSource();
+
+        // Act
+        var rows = await repository.UnitOfWork.SaveEntitiesAsync(cts.Token);
+
+        // Assert
+        Assert.True(spy.LastToken?.CanBeCanceled);
+        Assert.Equal(1, rows);
+    }
+
+    [Fact]
+    public async Task UnitOfWorkAttach_NoTrackingEntity_ModificationsSavedAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var seeded = new FakeBlog { Title = "original", Posts = [new FakePost { Title = "post" }] };
+        db.Add(seeded);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var repository = new TestRepository(Substitute.For<IMediator>(), db);
+        var loaded = await repository.GetNoTrackingQueryable<FakeBlog>().Include(x => x.Posts).SingleAsync(x => x.Id == seeded.Id);
+        repository.UnitOfWork.Attach(loaded);
+
+        // Act
+        loaded.Title = "changed";
+        loaded.Posts[0].Title = "post changed";
+        var rows = await repository.UnitOfWork.SaveEntitiesAsync();
+
+        // Assert
+        Assert.Equal(2, rows);
+        var stored = await db.Set<FakeBlog>().AsNoTracking().Include(x => x.Posts).SingleAsync(x => x.Id == seeded.Id);
+        Assert.Equal("changed", stored.Title);
+        Assert.Equal("post changed", stored.Posts[0].Title);
+    }
+
+    [Fact]
+    public async Task UnitOfWorkAttach_ModifiedBeforeAttach_ChangesNotDetectedAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var seeded = new FakeBlog { Title = "original" };
+        db.Add(seeded);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var repository = new TestRepository(Substitute.For<IMediator>(), db);
+        var loaded = await repository.GetNoTrackingQueryable<FakeBlog>().SingleAsync(x => x.Id == seeded.Id);
+        loaded.Title = "changed";
+
+        // Act
+        repository.UnitOfWork.Attach(loaded);
+        var rows = await repository.UnitOfWork.SaveEntitiesAsync();
+
+        // Assert
+        Assert.Equal(0, rows);
+        Assert.Equal("original", db.Set<FakeBlog>().AsNoTracking().Single(x => x.Id == seeded.Id).Title);
+    }
+
+    [Fact]
+    public async Task UnitOfWorkDiscardChanges_AddedModifiedDeletedEntities_RevertedAsync()
+    {
+        // Arrange
+        var db = GetFakeDbContext();
+        var blog = new FakeBlog { Title = "original" };
+        var toDelete = new FakeBlog { Title = "to delete" };
+        await db.AddRangeAsync(blog, toDelete);
+        await db.SaveChangesAsync();
+        var repository = new TestRepository(Substitute.For<IMediator>(), db);
+        var added = new FakeBlog { Title = "added" };
+        repository.UnitOfWork.Add(added);
+        blog.Title = "modified";
+        blog.AddDomainEvent(new FakeDomainEvent(blog.Id, 1));
+        repository.UnitOfWork.Delete(toDelete);
+
+        // Act
+        repository.UnitOfWork.DiscardChanges();
+
+        // Assert
+        Assert.Equal(EntityState.Detached, db.Entry(added).State);
+        Assert.Equal(EntityState.Unchanged, db.Entry(blog).State);
+        Assert.Equal("original", blog.Title);
+        Assert.Empty(blog.DomainEvents!);
+        Assert.Equal(EntityState.Unchanged, db.Entry(toDelete).State);
+        var rows = await repository.UnitOfWork.SaveChangesAsync();
+        Assert.Equal(0, rows);
     }
 }

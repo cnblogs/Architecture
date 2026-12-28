@@ -75,7 +75,7 @@ public sealed class CloseInvoiceProcedureHandler(ISender sender)
 - 注入 `ISender` 而不是 `IMediator`，编排只需要 `Send`。
 - 步骤失败时用 `ProcedureResponse.Fail(步骤的响应, 步骤名)` 返回，HTTP 响应与直接调用该命令失败时完全一致：400 校验错误、429 并发、带 `ErrorCode` 的 Cqrs 错误体，自定义 mapper 收到的也是该步骤的响应。Procedure 自身不声明 `TError`。
 - `ValidateOnly` 按约定声明为最后一个参数，并透传给每个命令，干跑才有意义。
-- **Procedure 不是事务**，每个 Command 各自提交。需要原子的步骤应该合并成一个 Command，在它的 Handler 里用 `IUnitOfWork` 的 `Add/Update/Delete` 加一次 `SaveEntitiesAsync`。降低部分失败影响的手段：先把所有步骤干跑一遍再执行，把最不可逆的步骤放在最后，让命令尽量幂等。
+- **Procedure 不是事务**，每个 Command 各自提交。需要原子的步骤应该合并成一个 Command，在它的 Handler 里用 `IUnitOfWork` 的 `Add/Update/Delete` 加一次 `SaveEntitiesAsync`：同一个 DbContext 作用域内所有仓储暂存的更改都在这一个事务里提交，期间派发的领域事件处理器也在同一个事务里执行。降低部分失败影响的手段：先把所有步骤干跑一遍再执行，把最不可逆的步骤放在最后，让命令尽量幂等。
 - 锁不重入：Procedure 实现 `ILockableRequest` 时，内层命令不要再对同一个 key 加锁，否则内层会拿到 429。
 - 不要并行 `Send`：步骤共享同一个 scoped `DbContext`。
 
