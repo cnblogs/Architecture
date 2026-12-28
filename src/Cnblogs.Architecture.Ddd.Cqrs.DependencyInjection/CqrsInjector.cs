@@ -283,6 +283,22 @@ public class CqrsInjector
     }
 
     /// <summary>
+    ///     Use given implementation of <see cref="IObjectStorageProvider"/>, it also serves as the
+    ///     <see cref="IFileProvider"/> and <see cref="IFileDeliveryProvider"/> so existing consumers keep working.
+    /// </summary>
+    /// <typeparam name="TProvider">The type of implementation.</typeparam>
+    /// <returns></returns>
+    public CqrsInjector AddObjectStorageProvider<TProvider>()
+        where TProvider : class, IObjectStorageProvider
+    {
+        Services.AddScoped<TProvider>();
+        Services.AddScoped<IFileProvider>(sp => sp.GetRequiredService<TProvider>());
+        Services.AddScoped<IFileDeliveryProvider>(sp => sp.GetRequiredService<TProvider>());
+        Services.AddScoped<IObjectStorageProvider>(sp => sp.GetRequiredService<TProvider>());
+        return this;
+    }
+
+    /// <summary>
     ///     添加自定义随机数提供器。
     /// </summary>
     /// <typeparam name="TRandomProvider">随机数提供器。</typeparam>

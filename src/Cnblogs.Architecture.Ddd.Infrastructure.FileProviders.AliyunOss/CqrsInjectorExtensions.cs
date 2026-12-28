@@ -14,7 +14,8 @@ namespace Cnblogs.Architecture.Ddd.Infrastructure.FileProviders.AliyunOss;
 public static class CqrsInjectorExtensions
 {
     /// <summary>
-    ///     Use aliyun oss as default implementation of <see cref="IFileProvider"/> and <see cref="IFileDeliveryProvider"/>.
+    ///     Use aliyun oss as default implementation of <see cref="IObjectStorageProvider"/>,
+    ///     which also serves as the <see cref="IFileProvider"/> and <see cref="IFileDeliveryProvider"/>.
     /// </summary>
     /// <param name="injector"></param>
     /// <param name="configuration"></param>
@@ -40,8 +41,7 @@ public static class CqrsInjectorExtensions
             var cfg = sp.GetRequiredService<Configuration>();
             return new Client(cfg);
         });
-        return injector.AddFileProvider<AliyunOssFileProvider>()
-            .AddFileDeliveryProvider<AliyunOssFileDeliveryProvider>();
+        return injector.AddObjectStorageProvider<AliyunOssStorageProvider>();
     }
 
     private static void ConfigureEndpoint(this Configuration cfg, AliyunOssOptions options)

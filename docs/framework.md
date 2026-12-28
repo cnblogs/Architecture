@@ -158,7 +158,15 @@ Task<TResult> GetOrCreateAsync<TResult>(
 
 ### 文件（Infrastructure.Abstractions + FileProviders.AliyunOss）
 
-`IFileProvider`（读写删文件流/字节）与 `IFileDeliveryProvider`（生成限时下载链接、设置文件 ACL）。`GetDownloadUrlAsync` 可传入下载时保存的文件名；`SetFileAclAsync` 通过 `FileAcl`（`Default` 继承 Bucket 权限 / `Private` / `PublicRead`）设置访问权限，不支持 ACL 的实现默认抛 `NotSupportedException`。默认实现 `DefaultFileProvider` 直接访问本地文件系统；`AddAliyunOssFileProviders(config)` 注册阿里云 OSS 版本（AccessKeyId 留空时回退到 ECS RAM 角色）。
+`IFileProvider`（读写删文件流/字节）与 `IFileDeliveryProvider`（生成限时下载链接、设置文件 ACL）。`GetDownloadUrlAsync` 可传入下载时保存的文件名；`SetFileAclAsync` 通过 `FileAcl`（`Default` 继承 Bucket 权限 / `Private` / `PublicRead`）设置访问权限，不支持 ACL 的实现默认抛 `NotSupportedException`。默认实现 `DefaultFileProvider` 直接访问本地文件系统。
+
+`IObjectStorageProvider` 面向对象存储，继承上面两个接口，阿里云 OSS 的实现是 `AliyunOssStorageProvider`（原 `AliyunOssFileProvider` / `AliyunOssFileDeliveryProvider` 已合并进来）。`AddAliyunOssFileProviders(config)` 把三个接口注册到同一个实例，原有注入 `IFileProvider` / `IFileDeliveryProvider` 的代码不需要改动（AccessKeyId 留空时回退到 ECS RAM 角色）。新增能力：
+
+- `SaveFileAsync(filename, stream, SaveFileOptions)`：一次请求写入元数据（`ContentType` / `CacheControl` 等）和 ACL（`Acl`），不需要写完再调 `SetFileAclAsync`；`Acl` 为 `Default` 时不下发，跟随 bucket 权限。
+- `GetPresignedUrlAsync(filename, duration, PresignedUrlOptions)`：预签名访问地址，可覆盖响应头，例如 `ContentDisposition = "inline"` + `CacheControl = "private"` 用于后台预览。
+- `GetUploadUrlAsync(filename, duration, SaveFileOptions)`：预签名 PUT 直传地址，文件内容不再经过应用服务器。上传时必须把返回的 `Headers` 一并带上：其中 `x-oss-*`、`Content-Type` 参与签名，`Cache-Control` 不参与签名但对象的元数据靠它写入。bucket 需要配置 CORS 允许 PUT 和这些请求头。
+- 分片直传：`InitiateMultipartUploadAsync` 发起并写入元数据 → `GetPartUploadUrlsAsync` 取各分片的预签名地址（分片大小由调用方决定）→ 浏览器上传分片并收集 ETag → `CompleteMultipartUploadAsync` 合并并写入 ACL（对象此时才可见）；放弃时调 `AbortMultipartUploadAsync` 清理已上传的分片。
+- `GetPublicUrl(filename)`：公开读对象的长期地址，按 bucket + endpoint/region 拼接，协议跟随 `UseHttps`。
 
 ### Dapper 与 ClickHouse
 
@@ -342,7 +350,7 @@ builder.Services.AddCqrs(typeof(GetArticleQuery).Assembly, typeof(CreateArticleC
 | `AddRedisQueryCache(connectionStringOrConfig)` | 注册 StackExchange.Redis 分布式缓存并启用混合查询缓存（L1 + L2 一步到位） |
 | `AddEnrichers()` | 扫描注册 `IEnricher<T>` 与 Enricher 管道 |
 | `AddDistributionLock<T>()` / `AddRedLockDistributionLock(config)` | 启用分布式锁管道 |
-| `AddDefaultFileProvider()` / `AddFileProvider<T>()` / `AddFileDeliveryProvider<T>()` | 文件提供器 |
+| `AddDefaultFileProvider()` / `AddFileProvider<T>()` / `AddFileDeliveryProvider<T>()` / `AddObjectStorageProvider<T>()` | 文件提供器 |
 | `AddEventBus(o => ...)` | 集成事件总线（见下文） |
 | `AddBackgroundWorker()` | 后台队列：排队执行请求，按去重键合并重复的请求，可按键查询状态和取消（见下文） |
 | `AddAgentFramework()` | AI 工具集成（见下文） |
