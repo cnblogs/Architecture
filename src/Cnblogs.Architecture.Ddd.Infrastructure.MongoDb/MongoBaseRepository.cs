@@ -1,11 +1,12 @@
-﻿using Cnblogs.Architecture.Ddd.Domain.Abstractions;
+using Cnblogs.Architecture.Ddd.Domain.Abstractions;
 using MediatR;
 using MongoDB.Driver;
 
 namespace Cnblogs.Architecture.Ddd.Infrastructure.MongoDb;
 
 /// <summary>
-///     MongoDb Repository 基础实现类。
+///     MongoDb Repository 基础实现类。待写入的更改保存在 <see cref="Context" /> 上，
+///     同一个上下文作用域内的仓储在同一个事务中提交。
 /// </summary>
 /// <typeparam name="TContext">MongoContext 类型。</typeparam>
 /// <typeparam name="TEntity">实体类型。</typeparam>
@@ -15,10 +16,12 @@ public class MongoBaseRepository<TContext, TEntity, TKey> : IRepository<TEntity,
     where TEntity : EntityBase, IEntity<TKey>, IAggregateRoot
     where TKey : IComparable<TKey>
 {
+    /// <summary>
+    ///     领域事件派发的最大轮数。每轮派发后处理器可能产生新的事件，达到上限后仍有新事件通常意味着处理器之间互相触发事件形成了循环。
+    /// </summary>
+    private const int MaxDomainEventDispatchRounds = 10;
+
     private readonly IMediator _mediator;
-    private Dictionary<TKey, TEntity>? _toAdd;
-    private Dictionary<TKey, TEntity>? _toUpdate;
-    private Dictionary<TKey, TEntity>? _toDelete;
 
     /// <summary>
     ///     生成一个 <see cref="MongoBaseRepository{TContext,TEntity,TKey}"/>
@@ -42,14 +45,13 @@ public class MongoBaseRepository<TContext, TEntity, TKey> : IRepository<TEntity,
     /// <inheritdoc />
     public IUnitOfWork<TEntity, TKey> UnitOfWork => this;
 
+    private PendingSet<TEntity, TKey> PendingSet => Context.GetPendingSet<TEntity, TKey>();
+
     /// <inheritdoc />
     public async Task<TEntity> AddAsync(TEntity entity)
     {
-        var collection = Context.Set<TEntity>();
-        EnsureBeforeUpdateCalled(entity);
-        var domainEvents = ExtractDomainEvents(entity);
-        await collection.InsertOneAsync(entity);
-        await DispatchDomainEventsAsync(domainEvents);
+        PendingSet.Add(entity);
+        await SaveChangesAndDispatchDomainEventsAsync();
         return entity;
     }
 
@@ -57,69 +59,41 @@ public class MongoBaseRepository<TContext, TEntity, TKey> : IRepository<TEntity,
     public async Task<TEnumerable> AddRangeAsync<TEnumerable>(TEnumerable entities)
         where TEnumerable : IEnumerable<TEntity>
     {
-        var collection = Context.Set<TEntity>();
-        var toAdd = entities.ToList();
-        toAdd.ForEach(EnsureBeforeUpdateCalled);
-        var domainEvents = toAdd.Where(x => x.DomainEvents != null).SelectMany(x => ExtractDomainEvents(x)!).ToList();
-        await collection.InsertManyAsync(toAdd);
-        await DispatchDomainEventsAsync(domainEvents);
+        var list = entities.ToList();
+        EnsureUniqueKeys(list);
+        foreach (var entity in list)
+        {
+            PendingSet.Add(entity);
+        }
+
+        await SaveChangesAndDispatchDomainEventsAsync();
         return entities;
     }
 
     /// <inheritdoc />
     public async Task<TEntity> DeleteAsync(TEntity entity, bool softDelete = true)
     {
-        var collection = Context.Set<TEntity>();
-        EnsureBeforeUpdateCalled(entity);
-        var domainEvents = ExtractDomainEvents(entity);
-        if (softDelete)
-        {
-            if (entity is not Entity ent)
-            {
-                throw new InvalidOperationException("The given entity is not soft-deletable");
-            }
-
-            ent.Deleted = true;
-            await collection.ReplaceOneAsync(Builders<TEntity>.Filter.Eq(x => x.Id, entity.Id), entity);
-        }
-        else
-        {
-            await collection.DeleteOneAsync(Builders<TEntity>.Filter.Eq(x => x.Id, entity.Id));
-        }
-
-        await DispatchDomainEventsAsync(domainEvents);
+        StageDelete(entity, softDelete);
+        await SaveChangesAndDispatchDomainEventsAsync();
         return entity;
     }
 
     /// <inheritdoc />
     public async Task<List<TEntity>> DeleteRangeAsync(IEnumerable<TEntity> entities, bool softDelete = true)
     {
-        var collection = Context.Set<TEntity>();
-        var list = entities.ToList();
-        list.ForEach(EnsureBeforeUpdateCalled);
-        var domainEvents = list.Where(x => x.DomainEvents != null).SelectMany(x => ExtractDomainEvents(x)!).ToList();
-        if (softDelete)
+        var list = entities as List<TEntity> ?? [.. entities];
+        if (softDelete && list.Any(x => x is not Entity))
         {
-            if (list.Any(x => x is not Entity))
-            {
-                throw new InvalidOperationException("The given entity is not soft-deletable");
-            }
-
-            foreach (var ent in list.Cast<Entity>())
-            {
-                ent.Deleted = true;
-            }
-
-            var updates =
-                list.Select(x => new ReplaceOneModel<TEntity>(Builders<TEntity>.Filter.Eq(y => y.Id, x.Id), x));
-            await collection.BulkWriteAsync(updates);
-        }
-        else
-        {
-            await collection.DeleteManyAsync(Builders<TEntity>.Filter.In(x => x.Id, list.Select(x => x.Id)));
+            throw new InvalidOperationException("The given entity is not soft-deletable");
         }
 
-        await DispatchDomainEventsAsync(domainEvents);
+        EnsureUniqueKeys(list);
+        foreach (var entity in list)
+        {
+            StageDelete(entity, softDelete);
+        }
+
+        await SaveChangesAndDispatchDomainEventsAsync();
         return list;
     }
 
@@ -145,29 +119,38 @@ public class MongoBaseRepository<TContext, TEntity, TKey> : IRepository<TEntity,
     /// <inheritdoc />
     public async Task<TEntity> UpdateAsync(TEntity entity)
     {
-        var collection = Context.Set<TEntity>();
-        EnsureBeforeUpdateCalled(entity);
-        var domainEvents = ExtractDomainEvents(entity);
-        await collection.ReplaceOneAsync(Builders<TEntity>.Filter.Eq(x => x.Id, entity.Id), entity);
-        await DispatchDomainEventsAsync(domainEvents);
+        PendingSet.Update(entity);
+        await SaveChangesAndDispatchDomainEventsAsync();
         return entity;
     }
 
     /// <inheritdoc />
     public async Task<IEnumerable<TEntity>> UpdateRangeAsync(IEnumerable<TEntity> entities)
     {
-        var collection = Context.Set<TEntity>();
         var list = entities.ToList();
-        list.ForEach(EnsureBeforeUpdateCalled);
-        var domainEvents = list.Where(x => x.DomainEvents != null).SelectMany(x => ExtractDomainEvents(x)!).ToList();
-        var updates = list.Select(x => new ReplaceOneModel<TEntity>(Builders<TEntity>.Filter.Eq(y => y.Id, x.Id), x));
-        await collection.BulkWriteAsync(updates);
-        await DispatchDomainEventsAsync(domainEvents);
+        EnsureUniqueKeys(list);
+        foreach (var entity in list)
+        {
+            PendingSet.Update(entity);
+        }
+
+        await SaveChangesAndDispatchDomainEventsAsync();
         return list;
     }
 
     /// <summary>
-    ///     发送领域事件之前执行，可用于持久化领域事件，记录日志等
+    ///     待写入集合按主键组织，同一批次内主键重复的实体会互相覆盖，这里提前报错而不是静默丢弃。
+    /// </summary>
+    private static void EnsureUniqueKeys(List<TEntity> entities)
+    {
+        if (entities.Select(x => x.Id).Distinct().Count() != entities.Count)
+        {
+            throw new InvalidOperationException("Entities in the range must have unique keys");
+        }
+    }
+
+    /// <summary>
+    ///     发送领域事件之前执行，可用于持久化领域事件，记录日志等。此时本轮的更改已经写入但尚未提交。
     /// </summary>
     /// <param name="domainEvents">即将发送的领域事件。</param>
     /// <returns></returns>
@@ -176,128 +159,176 @@ public class MongoBaseRepository<TContext, TEntity, TKey> : IRepository<TEntity,
         return Task.CompletedTask;
     }
 
-    private static IReadOnlyCollection<IDomainEvent>? ExtractDomainEvents(TEntity entity)
-    {
-        var domainEvents = entity.DomainEvents?.OfType<DomainEvent>().ToList();
-        if (domainEvents is null || domainEvents.Count == 0)
-        {
-            return null;
-        }
-
-        entity.ClearDomainEvents();
-        return domainEvents;
-    }
-
-    private async Task DispatchDomainEventsAsync(IReadOnlyCollection<IDomainEvent>? domainEvents)
-    {
-        if (domainEvents is null || domainEvents.Any() == false)
-        {
-            return;
-        }
-
-        await BeforeDispatchDomainEventsAsync(domainEvents);
-        await _mediator.DispatchDomainEventsAsync(domainEvents);
-    }
-
-    private static void EnsureBeforeUpdateCalled(TEntity entity) => entity.BeforeUpdate();
-
     /// <inheritdoc />
     public TEntity Add(TEntity entity)
     {
-        if (_toDelete != null && _toDelete.ContainsKey(entity.Id))
-        {
-            // delete then insert == replace
-            _toDelete.Remove(entity.Id);
-            Update(entity);
-            return entity;
-        }
+        return PendingSet.Add(entity);
+    }
 
-        if (_toUpdate != null && _toUpdate.ContainsKey(entity.Id))
-        {
-            // trying to add item with same key that been updated
-            throw new InvalidOperationException($"Entity with same key has already been updated, key: {entity.Id}");
-        }
-
-        _toAdd ??= new Dictionary<TKey, TEntity>();
-        if (_toAdd.ContainsKey(entity.Id))
-        {
-            throw new InvalidOperationException($"Entity with same key has already been added, key: {entity.Id}");
-        }
-
-        _toAdd.Add(entity.Id, entity);
-        return entity;
+    /// <inheritdoc />
+    public TEntity Attach(TEntity entity)
+    {
+        // 没有变更跟踪，保存时整条替换。
+        return PendingSet.Update(entity);
     }
 
     /// <inheritdoc />
     public TEntity Update(TEntity entity)
     {
-        if (_toDelete != null && _toDelete.ContainsKey(entity.Id))
-        {
-            // you can't delete item first then update it
-            throw new InvalidOperationException($"Entity with same key has already been deleted, key: {entity.Id}");
-        }
-
-        _toUpdate ??= new Dictionary<TKey, TEntity>();
-        _toUpdate[entity.Id] = entity;
-
-        return entity;
+        return PendingSet.Update(entity);
     }
 
     /// <inheritdoc />
     public TEntity Delete(TEntity entity)
     {
-        if (_toAdd != null && _toAdd.ContainsKey(entity.Id))
-        {
-            // entity has not been inserted yet, just preventing it from been inserted.
-            _toAdd.Remove(entity.Id);
-            return entity;
-        }
-
-        _toDelete ??= new Dictionary<TKey, TEntity>();
-        _toDelete[entity.Id] = entity;
-
-        return entity;
+        return PendingSet.Delete(entity);
     }
 
     /// <inheritdoc />
-    public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public TEntity Delete(TEntity entity, bool softDelete)
     {
-        return Context.BulkWriteWithTransactionAsync(_toAdd, _toUpdate, _toDelete, cancellationToken);
+        return StageDelete(entity, softDelete);
+    }
+
+    private TEntity StageDelete(TEntity entity, bool softDelete)
+    {
+        if (softDelete == false)
+        {
+            return PendingSet.Delete(entity);
+        }
+
+        if (entity is not Entity ent)
+        {
+            throw new InvalidOperationException("The given entity is not soft-deletable");
+        }
+
+        ent.Deleted = true;
+        return PendingSet.Update(entity);
     }
 
     /// <inheritdoc />
-    public async Task<bool> SaveEntitiesAsync(CancellationToken cancellationToken = default)
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
-        var domainEvents = new List<IDomainEvent>();
-        if (_toAdd is { Count: > 0 })
+        if (Context.IsDispatching)
         {
-            Extract(_toAdd);
+            return await SaveInDispatchAsync(cancellationToken);
         }
 
-        if (_toUpdate is { Count: > 0 })
+        var ownsTransaction = await Context.BeginTransactionAsync(cancellationToken);
+        try
         {
-            Extract(_toUpdate);
+            var rows = await Context.SaveChangesAsync(cancellationToken);
+            await Context.CommitTransactionAsync(cancellationToken);
+            return rows;
         }
-
-        if (_toDelete is { Count: > 0 })
+        finally
         {
-            Extract(_toDelete);
-        }
-
-        await DispatchDomainEventsAsync(domainEvents);
-        await SaveChangesAsync(cancellationToken);
-        return true;
-
-        void Extract(Dictionary<TKey, TEntity> entities)
-        {
-            foreach (var entity in entities.Values)
+            if (ownsTransaction)
             {
-                EnsureBeforeUpdateCalled(entity);
-                if (entity.DomainEvents != null)
+                await Context.EndTransactionAsync();
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<int> SaveEntitiesAsync(CancellationToken cancellationToken = default)
+    {
+        if (Context.IsDispatching)
+        {
+            return await SaveInDispatchAsync(cancellationToken);
+        }
+
+        var ownsTransaction = await Context.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            var rows = await SaveAndDispatchDomainEventsAsync(cancellationToken);
+            await Context.CommitTransactionAsync(cancellationToken);
+            return rows;
+        }
+        catch
+        {
+            // 事务已经回滚，处理器暂存的更改也要丢弃，不能留给之后的保存写入。
+            Context.DiscardChanges();
+            throw;
+        }
+        finally
+        {
+            if (ownsTransaction)
+            {
+                await Context.EndTransactionAsync();
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void DiscardChanges()
+    {
+        Context.DiscardChanges();
+    }
+
+    /// <summary>
+    ///     处理器内再次保存：加入当前事务，只写入待写入集合。写入后集合会被清空，事件需要留给外层循环派发。
+    /// </summary>
+    private async Task<int> SaveInDispatchAsync(CancellationToken cancellationToken)
+    {
+        Context.TakePendingDomainEvents(Context.PendingDomainEvents);
+        return await Context.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     仓储即时方法使用的保存：不开启事务。
+    /// </summary>
+    private async Task SaveChangesAndDispatchDomainEventsAsync()
+    {
+        if (Context.IsDispatching)
+        {
+            await SaveInDispatchAsync(CancellationToken.None);
+            return;
+        }
+
+        await SaveAndDispatchDomainEventsAsync(CancellationToken.None);
+    }
+
+    private async Task<int> SaveAndDispatchDomainEventsAsync(CancellationToken cancellationToken)
+    {
+        var rows = 0;
+        try
+        {
+            for (var round = 0; ; round++)
+            {
+                if (round >= MaxDomainEventDispatchRounds)
                 {
-                    domainEvents.AddRange(ExtractDomainEvents(entity)!);
+                    throw new InvalidOperationException(
+                        $"领域事件派发达到 {MaxDomainEventDispatchRounds} 轮后仍有新的事件，可能是处理器之间互相触发事件形成了循环。");
+                }
+
+                // 写入后待写入集合会被清空，事件需要在写入前取出；主键由应用生成，此时取出的事件已经带有主键。
+                var domainEvents = new List<IDomainEvent>();
+                Context.TakePendingDomainEvents(domainEvents);
+                rows += await Context.SaveChangesAsync(cancellationToken);
+                domainEvents.AddRange(Context.PendingDomainEvents);
+                Context.PendingDomainEvents.Clear();
+                if (domainEvents.Count == 0)
+                {
+                    return rows;
+                }
+
+                await BeforeDispatchDomainEventsAsync(domainEvents);
+                Context.IsDispatching = true;
+                try
+                {
+                    await _mediator.DispatchDomainEventsAsync(domainEvents, cancellationToken);
+                }
+                finally
+                {
+                    Context.IsDispatching = false;
                 }
             }
+        }
+        catch
+        {
+            Context.PendingDomainEvents.Clear();
+            throw;
         }
     }
 }

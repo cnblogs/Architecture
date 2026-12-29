@@ -73,5 +73,5 @@ app.Subscribe<OrderPaidIntegrationEvent>();
 ## 可靠性边界
 
 - 集成事件是**至少一次投递**：订阅方处理器要幂等（重复的 `UpdatePayStatusCommand` 不产生副作用），命令里的逻辑校验天然承担这层防护。
-- 发布端缓冲是进程内的：进程崩溃会丢失缓冲中未发出的事件。对不可丢的事件，在 `BaseRepository.BeforeDispatchDomainEventAsync` 钩子里做事件持久化（outbox）后再发布。
+- 发布端缓冲是进程内的：进程崩溃会丢失缓冲中未发出的事件。对不可丢的事件，在 `BaseRepository.BeforeDispatchDomainEventsAsync` 钩子里做事件持久化（outbox）后再发布。`SaveEntitiesAsync()` 触发时钩子在事务提交之前运行，写入 `Context` 的 outbox 记录会和业务数据一起提交。
 - 领域事件（进程内、Mediator 派发、强类型）与集成事件（跨进程、Dapr、最终一致）不要混用：聚合内联动用领域事件，跨服务通知用集成事件。

@@ -99,9 +99,17 @@ public record ChildAddedEvent(int ParentId, int ChildId) : DomainEvent;
 | `IRepository<TEntity, TKey>` | 基础 CRUD 与批量 API：`GetRangeAsync(keys)` 按主键批量获取，`AddRangeAsync` / `UpdateRangeAsync` / `DeleteRangeAsync` 批量写入；`DeleteAsync` / `DeleteRangeAsync` 默认软删除，传 `softDelete: false` 才执行硬删除；`NoTrackingQueryable` 供 Handler 中的只读查询使用 |
 | `INavigationRepository<TEntity, TKey>` | 额外支持带 `includes` 的 `GetAsync(key, includes)` 与 `GetRangeAsync(keys, includes)`（强类型表达式或字符串路径），按需加载导航属性（支持过滤导航属性） |
 | `ISqlRepository<TEntity, TKey>` | 额外支持原生 SQL（`SqlQuery` / `ExecuteSqlAsync`） |
-| `IUnitOfWork<TEntity, TKey>` | 手动控制提交时机；`Add/Update/Delete` 仅暂存，`SaveEntitiesAsync()` 提交并派发领域事件 |
+| `IUnitOfWork<TEntity, TKey>` | 手动控制提交时机；`Add/Update/Delete` 仅暂存（`Delete` 是硬删除，软删除传 `softDelete: true`），`Attach` 把用 `NoTrackingQueryable` 查出的聚合交给变更跟踪后再修改；`SaveEntitiesAsync()` 在一个事务中提交并派发领域事件，返回更改的行数 |
+| `IUnitOfWork` | 提交边界，上面的泛型接口继承它。同一个 DbContext / MongoContext 作用域内所有仓储暂存的更改一起提交，可以把多个聚合放进同一个事务；`DiscardChanges()` 丢弃作用域内所有尚未保存的更改 |
 
 写操作（`AddAsync` / `UpdateAsync` / `DeleteAsync` 等）都会立即提交并派发领域事件；聚合内部多处修改天然落到同一事务的推荐做法是：一次 `GetAsync` 加载聚合（含导航），调用聚合方法完成所有修改，再一次 `UpdateAsync`。
+
+领域事件何时执行处理器，取决于触发保存的方法：
+
+- **即时方法**（`AddAsync` / `UpdateAsync` / `DeleteAsync` 等）：先提交，再派发。处理器里读到的是已提交的数据，适合缓存失效、入队后台任务、发布集成事件这类依赖已提交数据的副作用。处理器里暂存的改动和处理器新产生的事件会在同一次调用内继续保存和派发，不会泄漏到之后的保存。
+- **`SaveEntitiesAsync()`**：在一个事务里完成 保存 → 派发 → 处理器的改动由下一轮保存带入 → … → 提交。领域事件处理器与发起更改的命令在同一个事务里执行，处理器抛异常时全部回滚，内存中的暂存更改也会一并丢弃，重试需要重新执行业务逻辑；延迟生成的领域事件（`AddDomainEvent(id => ...)`）此时已经带有数据库分配的主键。处理器在提交前运行，入队后台任务这类依赖已提交数据的副作用不要放在会被 `SaveEntitiesAsync` 触发的处理器里。
+
+两种时机下，处理器里再次调用即时方法都只保存、不提交，事件交给外层统一派发。处理器互相触发事件最多进行 10 轮，超过后抛出 `InvalidOperationException`。
 
 ### 提供器
 
@@ -127,10 +135,11 @@ public class BlogRepository(IMediator mediator, BlogDbContext context)
 `BaseRepository<TContext, TEntity, TKey>` 的行为要点：
 
 - `GetAsync(key, includes)` 与 `GetRangeAsync(keys, includes)` 支持强类型 Include（可对导航属性使用 `Where` 过滤）和字符串路径（`"Posts.Tags"`）两种形式。
-- `AddAsync/UpdateAsync/DeleteAsync` 先 `SaveChangesAsync`，再通过注入的 `IMediator` 派发领域事件。
+- `AddAsync/UpdateAsync/DeleteAsync` 先 `SaveChangesAsync`，再通过注入的 `IMediator` 派发领域事件；处理器里暂存的改动由随后的保存写入。
 - `DeleteAsync` / `DeleteRangeAsync` 默认软删除：把 `Deleted` 置为 `true` 并保存 UPDATE（要求实体继承 `Entity`，否则抛 `InvalidOperationException`；未跟踪的实体会被自动 Attach）。传 `softDelete: false` 才执行 DELETE。两种方式保存后都会解除跟踪，行为一致。
-- `UnitOfWork.SaveChangesAsync()` 只提交不派发事件；`SaveEntitiesAsync()` 先派发事件再提交。
-- `protected virtual Task BeforeDispatchDomainEventAsync(...)` 是派发前的钩子，可用于事件持久化（outbox）或日志。
+- `UnitOfWork.SaveChangesAsync()` 只提交不派发事件；`SaveEntitiesAsync()` 在一个事务里先保存再派发，处理器的改动由下一轮保存带入，最后提交。调用方已经开启事务时直接加入，不会再次提交；开启了 `EnableRetryOnFailure` 的上下文通过执行策略执行。
+- `protected virtual Task BeforeDispatchDomainEventsAsync(IReadOnlyList<IDomainEvent>)` 是派发前的钩子，可用于事件持久化（outbox）或日志；钩子里写入 `Context` 的内容会在下一轮保存时与处理器的改动一起提交。
+- `UnitOfWork.DiscardChanges()`：新增的实体解除跟踪，被修改和待删除的实体恢复为修改前的状态，领域事件一并清除；不会回滚已提交的数据，也不会回滚调用方自行开启的事务。
 - `QueryableExtensions.AggregateIncludes(...)` 将 Include 列表串成查询。
 - `EntityConfigurationExtensions.IgnoreEntityDefaultProperties<T>()`：当实体对应的表没有 `Deleted/DateAdded/DateUpdated` 列时忽略这三个属性。
 

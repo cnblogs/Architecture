@@ -244,3 +244,6 @@ _Pvt_Extensions
 _site/
 
 .zcode
+
+# docfx metadata 的生成产物，构建文档时由 docfx.json 重新生成
+/api/
