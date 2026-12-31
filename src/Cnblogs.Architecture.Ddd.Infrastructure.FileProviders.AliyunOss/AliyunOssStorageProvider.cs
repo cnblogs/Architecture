@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Hashing;
 using System.Net;
 using AlibabaCloud.OSS.V2;
 using AlibabaCloud.OSS.V2.Models;
@@ -21,6 +22,14 @@ public class AliyunOssStorageProvider(
     : IObjectStorageProvider
 {
     private readonly AliyunOssOptions _options = options.Value;
+
+    // OSS 的 CRC64 是 CRC-64/XZ：ECMA-182 多项式（Create 内部自己反射）、init 与 xorout 全 1、反射输入输出。
+    // Crc64 默认的参数集是正向的 CRC-64/ECMA-182，不是这个变体。
+    private static readonly Crc64ParameterSet Crc64Xz = Crc64ParameterSet.Create(
+        0x42F0E1EBA9EA3693,
+        ulong.MaxValue,
+        ulong.MaxValue,
+        reflectValues: true);
 
     /// <inheritdoc />
     public async Task<Stream> GetFileStreamAsync(string filename)
@@ -61,7 +70,7 @@ public class AliyunOssStorageProvider(
     }
 
     /// <inheritdoc />
-    public async Task SaveFileAsync(
+    public async Task<FileHashes> SaveFileAsync(
         string filename,
         Stream filestream,
         SaveFileOptions options,
@@ -81,11 +90,19 @@ public class AliyunOssStorageProvider(
                 Metadata = ToRequestMetadata(options.Metadata)
             },
             cancellationToken: cancellationToken);
-        if (response.StatusCode >= 400)
+        // OSS 对写入成功的对象都会返回 ETag，拿不到说明响应不正常。
+        if (string.IsNullOrEmpty(response.ETag))
         {
             throw new InvalidOperationException(
                 $"[{nameof(AliyunOssStorageProvider)}] Save file failed, fileName: {filename}, statusCode: {response.StatusCode}, requestId: {response.RequestId}, message: {response.Status}");
         }
+
+        // PutObject 创建的对象是 Normal 类型，ETag 就是内容的 MD5。
+        response.Headers.TryGetValue("x-oss-server-side-encryption", out var serverSideEncryption);
+        return new FileHashes(
+            response.ETag,
+            ToMd5(response.ETag, serverSideEncryption),
+            ToCrc64(response.HashCrc64));
     }
 
     /// <inheritdoc />
@@ -222,10 +239,8 @@ public class AliyunOssStorageProvider(
         return new FileMetadata
         {
             ETag = etag,
-            Md5 = ToMd5(etag, head),
-            Crc64 = ulong.TryParse(head.HashCrc64, NumberStyles.None, CultureInfo.InvariantCulture, out var crc64)
-                ? crc64
-                : null,
+            Md5 = head.ObjectType == "Normal" ? ToMd5(etag, head.ServerSideEncryption) : null,
+            Crc64 = ToCrc64(head.HashCrc64),
             ContentLength = head.ContentLength ?? 0,
             LastModified = DateTimeOffset.TryParseExact(
                 head.LastModified,
@@ -304,6 +319,20 @@ public class AliyunOssStorageProvider(
     }
 
     /// <inheritdoc />
+    public ulong ComputeCrc64(Stream content)
+    {
+        var crc = new Crc64(Crc64Xz);
+        var buffer = new byte[80 * 1024];
+        int read;
+        while ((read = content.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            crc.Append(buffer.AsSpan(0, read));
+        }
+
+        return crc.GetCurrentHashAsUInt64();
+    }
+
+    /// <inheritdoc />
     public async Task<string> InitiateMultipartUploadAsync(
         string filename,
         SaveFileOptions options,
@@ -361,7 +390,7 @@ public class AliyunOssStorageProvider(
     }
 
     /// <inheritdoc />
-    public async Task CompleteMultipartUploadAsync(
+    public async Task<FileHashes> CompleteMultipartUploadAsync(
         string filename,
         string uploadId,
         IList<UploadedPart> parts,
@@ -383,11 +412,14 @@ public class AliyunOssStorageProvider(
                 }
             },
             cancellationToken: cancellationToken);
-        if (response.StatusCode >= 400)
+        if (string.IsNullOrEmpty(response.ETag))
         {
             throw new InvalidOperationException(
                 $"[{nameof(AliyunOssStorageProvider)}] Complete multipart upload failed, fileName: {filename}, uploadId: {uploadId}, statusCode: {response.StatusCode}, requestId: {response.RequestId}, message: {response.Status}");
         }
+
+        // 分片上传的 ETag 是按分片拼出来的，不是 MD5，OSS 也没有整个文件的 MD5，能拿到的只有 CRC64。
+        return new FileHashes(response.ETag, null, ToCrc64(response.HashCrc64));
     }
 
     /// <inheritdoc />
@@ -483,11 +515,16 @@ public class AliyunOssStorageProvider(
         return Convert.ToBase64String(Convert.FromHexString(contentMd5));
     }
 
-    private static string? ToMd5(string etag, HeadObjectResult head)
+    private static ulong? ToCrc64(string? hashCrc64)
     {
-        // 只有单次 PutObject 上传（Normal）的对象 ETag 才是内容的 MD5，分片上传的 ETag 是按另一套规则生成的，不是 MD5。
-        // KMS 加密的对象也不保证 ETag 是 MD5。
-        if (head.ObjectType != "Normal" || head.ServerSideEncryption == "KMS")
+        return ulong.TryParse(hashCrc64, NumberStyles.None, CultureInfo.InvariantCulture, out var crc64) ? crc64 : null;
+    }
+
+    // 只对单次 PutObject 上传（Normal）的对象调用：它们的 ETag 才是内容的 MD5，分片上传的 ETag 是按另一套规则生成的，不是 MD5。
+    // KMS 加密的对象也不保证 ETag 是 MD5。
+    private static string? ToMd5(string etag, string? serverSideEncryption)
+    {
+        if (serverSideEncryption == "KMS")
         {
             return null;
         }
