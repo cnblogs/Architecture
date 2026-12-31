@@ -1,7 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
 using AlibabaCloud.OSS.V2;
-using AlibabaCloud.OSS.V2.Internal;
 using AlibabaCloud.OSS.V2.Models;
 using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
 using Cnblogs.Architecture.Ddd.Infrastructure.FileProviders.AliyunOss;
@@ -80,21 +79,23 @@ public sealed class AliyunOssStorageProviderIntegrationTests : IAsyncLifetime
         // Arrange
         var content = RandomNumberGenerator.GetBytes(10_000);
         var filename = _prefix + "a.bin";
-        await SavePublicImageAsync(filename, content);
 
         // Act
+        var hashes = await SavePublicImageAsync(filename, content);
         var metadata = await _storage.GetFileMetadataAsync(filename);
 
         // Assert — a file stored with a single PutObject carries the md5 of the content as its etag
         Assert.NotNull(metadata);
         Assert.Equal(Md5Hex(content).ToUpperInvariant(), metadata.ETag.Trim('"'));
         Assert.Equal(Md5Hex(content), metadata.Md5);
-        Assert.Equal(Crc64(content), metadata.Crc64);
+        Assert.Equal(_storage.ComputeCrc64(new MemoryStream(content)), metadata.Crc64);
         Assert.Equal(content.LongLength, metadata.ContentLength);
         Assert.Equal("image/png", metadata.ContentType);
         Assert.Equal("catalog", metadata.Metadata!["owner"]);
         Assert.NotNull(metadata.LastModified);
         Assert.Equal(content, await _storage.GetFileBytesAsync(filename));
+        // The hashes returned by the save are the ones read back afterwards, so the file can be indexed without reading them back
+        Assert.Equal(new FileHashes(metadata.ETag, metadata.Md5, metadata.Crc64), hashes);
     }
 
     [AliyunOssFact]
@@ -119,16 +120,18 @@ public sealed class AliyunOssStorageProviderIntegrationTests : IAsyncLifetime
             offset += size;
         }
 
-        await _storage.CompleteMultipartUploadAsync(filename, uploadId, parts, options);
+        var hashes = await _storage.CompleteMultipartUploadAsync(filename, uploadId, parts, options);
         var metadata = await _storage.GetFileMetadataAsync(filename);
 
         // Assert — the etag of a multipart upload is built from the part etags, it is not an md5, the crc64 is of the whole content
         Assert.NotNull(metadata);
         Assert.EndsWith("-3\"", metadata.ETag);
         Assert.Null(metadata.Md5);
-        Assert.Equal(Crc64(content), metadata.Crc64);
+        Assert.Equal(_storage.ComputeCrc64(new MemoryStream(content)), metadata.Crc64);
         Assert.Equal(content.LongLength, metadata.ContentLength);
         Assert.Equal(content, await _storage.GetFileBytesAsync(filename));
+        // The complete response already carries the etag and the crc64, there is no md5 to expect for a file uploaded in parts
+        Assert.Equal(new FileHashes(metadata.ETag, null, metadata.Crc64), hashes);
     }
 
     [AliyunOssFact]
@@ -283,9 +286,9 @@ public sealed class AliyunOssStorageProviderIntegrationTests : IAsyncLifetime
             () => _storage.CopyFileAsync(_prefix + "missing.bin", _prefix + "copy.bin"));
     }
 
-    private async Task SavePublicImageAsync(string filename, byte[] content)
+    private async Task<FileHashes> SavePublicImageAsync(string filename, byte[] content)
     {
-        await _storage.SaveFileAsync(
+        return await _storage.SaveFileAsync(
             filename,
             new MemoryStream(content),
             new SaveFileOptions
@@ -326,12 +329,5 @@ public sealed class AliyunOssStorageProviderIntegrationTests : IAsyncLifetime
     private static string Md5Hex(byte[] content)
     {
         return Convert.ToHexString(MD5.HashData(content)).ToLowerInvariant();
-    }
-
-    private static ulong Crc64(byte[] content)
-    {
-        var hash = new HashCrc64(BitConverter.GetBytes(0ul));
-        hash.Update(content, 0, content.Length);
-        return BitConverter.ToUInt64(hash.Final(), 0);
     }
 }

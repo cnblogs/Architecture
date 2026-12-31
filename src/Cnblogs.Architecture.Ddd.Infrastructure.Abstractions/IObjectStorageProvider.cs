@@ -14,9 +14,9 @@ public interface IObjectStorageProvider : IFileProvider, IFileDeliveryProvider
     /// <param name="filestream">The file content.</param>
     /// <param name="options">The metadata and acl of the file.</param>
     /// <param name="cancellationToken">The token to cancel the operation.</param>
-    /// <returns>A <see cref="Task"/> that completes when the file is saved.</returns>
+    /// <returns>The etag and the hashes of the stored file, so it can be indexed without reading its metadata back.</returns>
     /// <exception cref="InvalidOperationException">Throw if the storage fails to save the file.</exception>
-    Task SaveFileAsync(
+    Task<FileHashes> SaveFileAsync(
         string filename,
         Stream filestream,
         SaveFileOptions options,
@@ -105,6 +105,18 @@ public interface IObjectStorageProvider : IFileProvider, IFileDeliveryProvider
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    ///     Compute the CRC64 of the content the way the storage does, so a content the application holds can be compared
+    ///     with <see cref="FileHashes.Crc64" /> or <see cref="FileMetadata.Crc64" /> to tell a stored file is intact,
+    ///     e.g. one that was uploaded in parts directly from a client. The stream is read from its current position to
+    ///     the end and stays open.
+    /// </summary>
+    /// <param name="content">The content to hash.</param>
+    /// <returns>The CRC64 of the content.</returns>
+    /// <exception cref="NotSupportedException">Throw if the provider has no such hash.</exception>
+    ulong ComputeCrc64(Stream content)
+        => throw new NotSupportedException($"[{GetType().Name}] Computing crc64 is not supported.");
+
+    /// <summary>
     ///     Initiate a multipart upload, so the parts can be uploaded directly with <see cref="GetPartUploadUrlsAsync" />.
     ///     The metadata in <paramref name="options" /> is written here, the acl is written when
     ///     <see cref="CompleteMultipartUploadAsync" /> is called.
@@ -148,9 +160,12 @@ public interface IObjectStorageProvider : IFileProvider, IFileDeliveryProvider
     /// <param name="parts">The uploaded parts with their etags.</param>
     /// <param name="options">The same options passed to <see cref="InitiateMultipartUploadAsync" />.</param>
     /// <param name="cancellationToken">The token to cancel the operation.</param>
-    /// <returns>A <see cref="Task"/> that completes when the file is saved.</returns>
+    /// <returns>
+    ///     The etag and the hashes of the stored file. <see cref="FileHashes.Md5" /> is always null, as the storage has
+    ///     no md5 for a file uploaded in parts.
+    /// </returns>
     /// <exception cref="InvalidOperationException">Throw if the storage fails to complete the upload.</exception>
-    Task CompleteMultipartUploadAsync(
+    Task<FileHashes> CompleteMultipartUploadAsync(
         string filename,
         string uploadId,
         IList<UploadedPart> parts,

@@ -21,7 +21,8 @@ public record FileMetadata
 
     /// <summary>
     ///     The CRC64-ECMA of the content. Unlike <see cref="Md5" /> it is also available for files uploaded in parts, but
-    ///     it is a weaker hash.
+    ///     it is a weaker hash. A content at hand can be hashed with <see cref="IObjectStorageProvider.ComputeCrc64" />
+    ///     to be compared with it.
     /// </summary>
     public ulong? Crc64 { get; init; }
 

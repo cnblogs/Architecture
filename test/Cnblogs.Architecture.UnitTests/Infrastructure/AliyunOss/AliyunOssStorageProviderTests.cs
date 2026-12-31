@@ -1,8 +1,10 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web;
 using AlibabaCloud.OSS.V2;
 using AlibabaCloud.OSS.V2.Credentials;
+using AlibabaCloud.OSS.V2.Internal;
 using AlibabaCloud.OSS.V2.Transport;
 using Cnblogs.Architecture.Ddd.Domain.Abstractions;
 using Cnblogs.Architecture.Ddd.Infrastructure.Abstractions;
@@ -137,7 +139,7 @@ public class AliyunOssStorageProviderTests
     public async Task SaveFileAsync_WithAclAndMetadata_SendsHeadersAsync()
     {
         // Arrange
-        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var handler = CreatePutHandler([1, 2, 3]);
         var provider = CreateProvider(handler);
         var options = new SaveFileOptions
         {
@@ -164,7 +166,7 @@ public class AliyunOssStorageProviderTests
     public async Task SaveFileAsync_DefaultAcl_SendsNoAclHeaderAsync()
     {
         // Arrange
-        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var handler = CreatePutHandler([1]);
         var provider = CreateProvider(handler);
 
         // Act
@@ -174,6 +176,51 @@ public class AliyunOssStorageProviderTests
         var request = Assert.Single(handler.Requests);
         Assert.False(request.Headers.ContainsKey("x-oss-object-acl"));
         Assert.Equal("private", request.Headers["Cache-Control"]);
+    }
+
+    [Fact]
+    public async Task SaveFileAsync_WithOptions_ReturnsHashesAsync()
+    {
+        // Arrange
+        var content = new byte[] { 1, 2, 3 };
+        var handler = CreatePutHandler(content);
+        var provider = CreateProvider(handler);
+
+        // Act
+        var hashes = await provider.SaveFileAsync("images/logo.png", new MemoryStream(content), new SaveFileOptions());
+
+        // Assert — the etag and the hashes come with the put response, no follow-up request is made to read the metadata back
+        Assert.Single(handler.Requests);
+        Assert.Equal(
+            new FileHashes("\"B5AC6F1B2C1B4E5D6F7A8B9C0D1E2F30\"", "b5ac6f1b2c1b4e5d6f7a8b9c0d1e2f30", SdkCrc64(content)),
+            hashes);
+    }
+
+    [Fact]
+    public async Task SaveFileAsync_KmsEncrypted_Md5IsNullAsync()
+    {
+        // Arrange
+        var content = new byte[] { 1, 2, 3 };
+        var handler = CreatePutHandler(content, serverSideEncryption: "KMS");
+        var provider = CreateProvider(handler);
+
+        // Act
+        var hashes = await provider.SaveFileAsync("images/logo.png", new MemoryStream(content), new SaveFileOptions());
+
+        // Assert — the etag of a KMS encrypted object is not guaranteed to be the md5, the etag itself and the crc64 are still there
+        Assert.Equal(new FileHashes("\"B5AC6F1B2C1B4E5D6F7A8B9C0D1E2F30\"", null, SdkCrc64(content)), hashes);
+    }
+
+    [Fact]
+    public async Task SaveFileAsync_ResponseWithoutETag_ThrowsInvalidOperationExceptionAsync()
+    {
+        // Arrange
+        var handler = CreatePutHandler([1], etag: null);
+        var provider = CreateProvider(handler);
+
+        // Act & Assert — the service always answers a put with an etag, a response without one is not a success
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.SaveFileAsync("images/logo.png", new MemoryStream([1]), new SaveFileOptions()));
     }
 
     [Fact]
@@ -336,6 +383,38 @@ public class AliyunOssStorageProviderTests
         Assert.Contains("<ETag>etag-1</ETag>", request.Body);
         Assert.Contains("<PartNumber>2</PartNumber>", request.Body);
         Assert.Contains("<ETag>etag-2</ETag>", request.Body);
+    }
+
+    [Fact]
+    public async Task CompleteMultipartUploadAsync_WithParts_ReturnsEtagAndCrc64Async()
+    {
+        // Arrange — the etag is in the response body, the crc64 of the whole file is in a response header
+        var handler = CreateXmlHandler(CompleteMultipartUploadResponse, "16951443991259521618");
+        var provider = CreateProvider(handler);
+
+        // Act
+        var hashes = await provider.CompleteMultipartUploadAsync(
+            "images/a.png",
+            "upload-1",
+            [new UploadedPart(1, "etag-1")],
+            new SaveFileOptions());
+
+        // Assert — the etag of a multipart upload is built from the part etags and is not an md5, the storage has no md5 of
+        // the whole file, so the crc64 is the only hash to verify the content with
+        Assert.Single(handler.Requests);
+        Assert.Equal(new FileHashes("\"D2B2A1C3\"", null, 16951443991259521618UL), hashes);
+    }
+
+    [Fact]
+    public async Task CompleteMultipartUploadAsync_ResponseWithoutETag_ThrowsInvalidOperationExceptionAsync()
+    {
+        // Arrange
+        var handler = CreateXmlHandler("<CompleteMultipartUploadResult><Bucket>bucket</Bucket></CompleteMultipartUploadResult>");
+        var provider = CreateProvider(handler);
+
+        // Act & Assert — the service reports the etag of the created file, a response without one is not a success
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CompleteMultipartUploadAsync("images/a.png", "upload-1", [new UploadedPart(1, "etag-1")], new SaveFileOptions()));
     }
 
     [Fact]
@@ -635,6 +714,65 @@ public class AliyunOssStorageProviderTests
     }
 
     [Fact]
+    public void ComputeCrc64_KnownCheckValue_MatchesCrc64Xz()
+    {
+        // Arrange — 0x995DC9BBDF1939FA is the catalogue check value of CRC-64/XZ, the variant OSS reports
+        var provider = CreateProvider(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        // Act
+        var crc64 = provider.ComputeCrc64(new MemoryStream(Encoding.ASCII.GetBytes("123456789")));
+
+        // Assert
+        Assert.Equal(0x995DC9BBDF1939FAUL, crc64);
+    }
+
+    [Fact]
+    public void ComputeCrc64_EmptyContent_IsZero()
+    {
+        // Arrange
+        var provider = CreateProvider(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        // Act
+        var crc64 = provider.ComputeCrc64(new MemoryStream([]));
+
+        // Assert
+        Assert.Equal(0UL, crc64);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(255)]
+    [InlineData(256)]
+    [InlineData(80 * 1024 + 1)]
+    public void ComputeCrc64_ArbitraryContent_SameAsSdk(int size)
+    {
+        // Arrange — the sdk's implementation is the reference, it is what the storage answers with
+        var content = RandomNumberGenerator.GetBytes(size);
+        var provider = CreateProvider(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        // Act & Assert
+        Assert.Equal(SdkCrc64(content), provider.ComputeCrc64(new MemoryStream(content)));
+    }
+
+    [Fact]
+    public void ComputeCrc64_SeekedStream_ReadsFromCurrentPositionAndLeavesItOpen()
+    {
+        // Arrange
+        var content = RandomNumberGenerator.GetBytes(1_000);
+        var stream = new MemoryStream(content);
+        stream.Position = 400;
+        var provider = CreateProvider(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        // Act
+        var crc64 = provider.ComputeCrc64(stream);
+
+        // Assert
+        Assert.Equal(SdkCrc64(content[400..]), crc64);
+        Assert.True(stream.CanRead);
+        Assert.Equal(content.Length, stream.Position);
+    }
+
+    [Fact]
     public async Task CopyFileAsync_SourceMissing_ThrowsFileNotFoundExceptionAsync()
     {
         // Arrange
@@ -664,13 +802,43 @@ public class AliyunOssStorageProviderTests
         </CopyObjectResult>
         """;
 
-    private static FakeHttpMessageHandler CreateXmlHandler(string xml)
+    private static FakeHttpMessageHandler CreateXmlHandler(string xml, string? hashCrc64 = null)
     {
         return new FakeHttpMessageHandler(
-            _ => new HttpResponseMessage(HttpStatusCode.OK)
+            _ =>
             {
-                Content = new StringContent(xml, Encoding.UTF8, "application/xml")
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(xml, Encoding.UTF8, "application/xml")
+                };
+                if (hashCrc64 != null)
+                {
+                    response.Headers.TryAddWithoutValidation("x-oss-hash-crc64ecma", hashCrc64);
+                }
+
+                return response;
             });
+    }
+
+    // The headers the service answers a successful PutObject with. The crc64 has to be the one of the uploaded content,
+    // the sdk verifies it and rejects the response otherwise.
+    private static FakeHttpMessageHandler CreatePutHandler(
+        byte[] content,
+        string? etag = "\"B5AC6F1B2C1B4E5D6F7A8B9C0D1E2F30\"",
+        string? serverSideEncryption = null)
+    {
+        var headers = new Dictionary<string, string> { ["x-oss-hash-crc64ecma"] = SdkCrc64(content).ToString() };
+        if (etag != null)
+        {
+            headers["ETag"] = etag;
+        }
+
+        if (serverSideEncryption != null)
+        {
+            headers["x-oss-server-side-encryption"] = serverSideEncryption;
+        }
+
+        return new FakeHttpMessageHandler(_ => CreateResponseWithHeaders(HttpStatusCode.OK, headers));
     }
 
     // The headers of a HEAD response are spread over HttpResponseMessage in .NET: Last-Modified and Content-* belong to
@@ -715,6 +883,13 @@ public class AliyunOssStorageProviderTests
     private static string ErrorXml(string errorCode)
     {
         return $"<Error><Code>{errorCode}</Code><Message>error</Message></Error>";
+    }
+
+    private static ulong SdkCrc64(byte[] content)
+    {
+        var hash = new HashCrc64(BitConverter.GetBytes(0ul));
+        hash.Update(content, 0, content.Length);
+        return BitConverter.ToUInt64(hash.Final(), 0);
     }
 
     private static AliyunOssStorageProvider CreateProvider(

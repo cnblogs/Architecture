@@ -171,16 +171,17 @@ Task<TResult> GetOrCreateAsync<TResult>(
 
 `IObjectStorageProvider` 面向对象存储，继承上面两个接口，阿里云 OSS 的实现是 `AliyunOssStorageProvider`（原 `AliyunOssFileProvider` / `AliyunOssFileDeliveryProvider` 已合并进来）。`AddAliyunOssFileProviders(config)` 把三个接口注册到同一个实例，原有注入 `IFileProvider` / `IFileDeliveryProvider` 的代码不需要改动（AccessKeyId 留空时回退到 ECS RAM 角色）。新增能力：
 
-- `SaveFileAsync(filename, stream, SaveFileOptions)`：一次请求写入元数据（`ContentType` / `CacheControl` 等）和 ACL（`Acl`），不需要写完再调 `SetFileAclAsync`；`Acl` 为 `Default` 时不下发，跟随 bucket 权限。
+- `SaveFileAsync(filename, stream, SaveFileOptions)`：一次请求写入元数据（`ContentType` / `CacheControl` 等）和 ACL（`Acl`），不需要写完再调 `SetFileAclAsync`；`Acl` 为 `Default` 时不下发，跟随 bucket 权限。返回 `FileHashes`（ETag / `Md5` / `Crc64`），保存后可以直接建索引，不用再读一次元数据。
 - `GetPresignedUrlAsync(filename, duration, PresignedUrlOptions)`：预签名访问地址，可覆盖响应头，例如 `ContentDisposition = "inline"` + `CacheControl = "private"` 用于后台预览。
 - `GetUploadUrlAsync(filename, duration, SaveFileOptions)`：预签名 PUT 直传地址，文件内容不再经过应用服务器。上传时必须把返回的 `Headers` 一并带上：其中 `x-oss-*`、`Content-Type` 参与签名，`Cache-Control` 不参与签名但对象的元数据靠它写入。bucket 需要配置 CORS 允许 PUT 和这些请求头。
-- 分片直传：`InitiateMultipartUploadAsync` 发起并写入元数据 → `GetPartUploadUrlsAsync` 取各分片的预签名地址（分片大小由调用方决定）→ 浏览器上传分片并收集 ETag → `CompleteMultipartUploadAsync` 合并并写入 ACL（对象此时才可见）；放弃时调 `AbortMultipartUploadAsync` 清理已上传的分片。
+- 分片直传：`InitiateMultipartUploadAsync` 发起并写入元数据 → `GetPartUploadUrlsAsync` 取各分片的预签名地址（分片大小由调用方决定）→ 浏览器上传分片并收集 ETag → `CompleteMultipartUploadAsync` 合并并写入 ACL（对象此时才可见），返回 `FileHashes`（`Md5` 恒为 `null`，分片上传的对象没有整文件的 MD5）；放弃时调 `AbortMultipartUploadAsync` 清理已上传的分片。
 - `GetPublicUrl(filename)`：公开读对象的长期地址，按 bucket + endpoint/region 拼接，协议跟随 `UseHttps`。
 - `GetUploadUrlAsync(filename, duration, SaveFileOptions, contentMd5)`：多传一个 32 位 hex 的 MD5，它以 `Content-MD5` 头参与签名并出现在返回的 `Headers` 里，OSS 会拒绝内容与它不一致的上传（400 `InvalidDigest`，漏发这个头则是 403）。因此经过这个地址直传的文件，其 MD5 一定是调用方声明的那个，应用服务器不需要读回内容就能按 MD5 建索引。
 - `GetFileMetadataAsync(filename)`：不下载内容读取 `FileMetadata`（ETag、大小、`ContentType` 等元数据），文件不存在返回 `null`，可用于确认直传是否落地。`Md5` 是内容 MD5 的小写 hex，只有单次 PutObject 上传（含预签名直传）的文件才有，分片上传的 ETag 是按分片 ETag 拼出来的，不是 MD5，此时为 `null`；`Crc64` 是整个文件的 CRC64-ECMA，分片上传的文件也有，但它是更弱的哈希。
+- `ComputeCrc64(stream)`：按存储使用的算法计算内容的 CRC64，返回 `ulong`，用来和 `FileHashes.Crc64` / `FileMetadata.Crc64` 比对，例如浏览器分片直传完成后，拿客户端算出的 CRC64 和 `CompleteMultipartUploadAsync` 返回的值比对。从流的当前位置读到末尾，不关闭流。阿里云用的是 **CRC-64/XZ**：ECMA-182 多项式的反射形式（`0x42F0E1EBA9EA3693` 反射为 `0xC96C5795D7870F42`），init 和 xorout 都是全 1，`"123456789"` 的校验值是 `0x995DC9BBDF1939FA`，浏览器端选 CRC 库时拿这个值自检即可。浏览器端自己实现时注意结果是 64 位无符号数，要用 BigInt 或字符串处理。
 - `CopyFileAsync(source, destination, options, sourceETag)`：在存储内部复制文件，内容不经过应用服务器，返回新文件的 ETag。不传 `options` 时元数据和 ACL 原样复制；传了则用 `options` 替换元数据和 ACL（`ContentType` 留空沿用源文件的），语义与 `SaveFileAsync` 一致。传入读到的 `sourceETag` 可断言源文件没被覆盖或删除，不成立时返回 `null` 且不复制（404 / 412），而不是把一个过期的索引条目复制成错误的文件。
 
-这几项组合起来可以在应用层实现秒传：客户端先算好文件的 MD5 → 应用查自己的哈希索引 → 命中则 `CopyFileAsync` 复制已有文件（带上索引里记录的 ETag），未命中则用 `GetUploadUrlAsync(..., contentMd5)` 签一个带 MD5 校验的直传地址，上传完成后用 `GetFileMetadataAsync` 读回 ETag 连同 MD5 一起记入索引。注意索引命中等于"把一个已有文件交给当前用户"，**索引必须按用户（或租户）隔离，或只允许公开读的文件参与秒传**，否则知道某个文件 MD5 的人就能拿到别人的私有文件；这个授权判断在应用层，provider 只提供上述不带策略的原语。
+这几项组合起来可以在应用层实现秒传：客户端先算好文件的 MD5 → 应用查自己的哈希索引 → 命中则 `CopyFileAsync` 复制已有文件（带上索引里记录的 ETag），未命中则用 `GetUploadUrlAsync(..., contentMd5)` 签一个带 MD5 校验的直传地址。文件由应用服务器写入时（`SaveFileAsync` / 分片合并），`FileHashes` 随写入结果直接返回；预签名直传的内容不经过应用服务器，上传完成后用 `GetFileMetadataAsync` 确认落地并读回 ETag，连同声明的 MD5 一起记入索引。注意索引命中等于"把一个已有文件交给当前用户"，**索引必须按用户（或租户）隔离，或只允许公开读的文件参与秒传**，否则知道某个文件 MD5 的人就能拿到别人的私有文件；这个授权判断在应用层，provider 只提供上述不带策略的原语。
 
 ### Dapper 与 ClickHouse
 
