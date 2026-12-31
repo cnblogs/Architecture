@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using AlibabaCloud.OSS.V2;
 using AlibabaCloud.OSS.V2.Models;
 using Cnblogs.Architecture.Ddd.Domain.Abstractions;
@@ -23,14 +25,17 @@ public class AliyunOssStorageProvider(
     /// <inheritdoc />
     public async Task<Stream> GetFileStreamAsync(string filename)
     {
-        var file = await client.GetObjectAsync(
-            new GetObjectRequest { Bucket = _options.BucketName, Key = filename });
-        if (file.StatusCode == 404)
+        try
         {
-            throw new FileNotFoundException(filename);
+            var file = await client.GetObjectAsync(
+                new GetObjectRequest { Bucket = _options.BucketName, Key = filename });
+            return file.Body ?? throw new FileNotFoundException(filename);
         }
-
-        return file.Body ?? throw new FileNotFoundException(filename);
+        catch (OperationException ex) when (IsServiceError(ex, HttpStatusCode.NotFound))
+        {
+            // SDK 对非 2xx 不返回结果而是抛 OperationException，这里转成 IFileProvider 约定的 FileNotFoundException。
+            throw new FileNotFoundException(filename, ex);
+        }
     }
 
     /// <inheritdoc />
@@ -174,32 +179,17 @@ public class AliyunOssStorageProvider(
     /// <inheritdoc />
     public Task<PresignedUploadUrl> GetUploadUrlAsync(string filename, TimeSpan duration, SaveFileOptions options)
     {
-        var link = client.Presign(
-            new PutObjectRequest
-            {
-                Bucket = _options.BucketName,
-                Key = filename,
-                Acl = ToRequestAcl(options.Acl),
-                CacheControl = options.CacheControl,
-                ContentType = options.ContentType,
-                ContentDisposition = options.ContentDisposition,
-                ContentEncoding = options.ContentEncoding,
-                Metadata = ToRequestMetadata(options.Metadata)
-            },
-            GetExpiration(duration));
+        return PresignUpload(filename, duration, options, null);
+    }
 
-        // SDK 只返回参与签名的请求头（x-oss-*、content-type 等），Cache-Control 这类头不参与签名，
-        // 但对象的元数据要靠它写入，所以把两者合起来交给调用方，上传时一并带上。
-        var headers = ToMetadataHeaders(options);
-        if (link.SignedHeaders != null)
-        {
-            foreach (var (key, value) in link.SignedHeaders)
-            {
-                headers[key] = value;
-            }
-        }
-
-        return Task.FromResult(new PresignedUploadUrl(GetUrl(link, filename), headers));
+    /// <inheritdoc />
+    public Task<PresignedUploadUrl> GetUploadUrlAsync(
+        string filename,
+        TimeSpan duration,
+        SaveFileOptions options,
+        string contentMd5)
+    {
+        return PresignUpload(filename, duration, options, contentMd5);
     }
 
     /// <inheritdoc />
@@ -207,6 +197,110 @@ public class AliyunOssStorageProvider(
     {
         var scheme = _options.UseHttps ? "https" : "http";
         return $"{scheme}://{_options.BucketName}.{GetPublicHost()}/{EscapeKey(filename)}";
+    }
+
+    /// <inheritdoc />
+    public async Task<FileMetadata?> GetFileMetadataAsync(
+        string filename,
+        CancellationToken cancellationToken = default)
+    {
+        HeadObjectResult head;
+        try
+        {
+            head = await client.HeadObjectAsync(
+                new HeadObjectRequest { Bucket = _options.BucketName, Key = filename },
+                cancellationToken: cancellationToken);
+        }
+        catch (OperationException ex) when (IsServiceError(ex, HttpStatusCode.NotFound))
+        {
+            return null;
+        }
+
+        // OSS 对每个对象都会返回 ETag，拿不到说明响应不正常。
+        var etag = head.ETag ?? throw new InvalidOperationException(
+            $"[{nameof(AliyunOssStorageProvider)}] Get file metadata failed, fileName: {filename}, statusCode: {head.StatusCode}, requestId: {head.RequestId}, message: {head.Status}");
+        return new FileMetadata
+        {
+            ETag = etag,
+            Md5 = ToMd5(etag, head),
+            Crc64 = ulong.TryParse(head.HashCrc64, NumberStyles.None, CultureInfo.InvariantCulture, out var crc64)
+                ? crc64
+                : null,
+            ContentLength = head.ContentLength ?? 0,
+            LastModified = DateTimeOffset.TryParseExact(
+                head.LastModified,
+                "r",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var lastModified)
+                ? lastModified
+                : null,
+            ContentType = head.ContentType,
+            CacheControl = head.CacheControl,
+            ContentDisposition = head.ContentDisposition,
+            ContentEncoding = head.ContentEncoding,
+            // 没有用户元数据时 SDK 给的是空字典，这里统一成 null，和 SaveFileOptions.Metadata 保持一致。
+            Metadata = head.Metadata is { Count: > 0 } userMetadata
+                ? new Dictionary<string, string>(userMetadata, StringComparer.OrdinalIgnoreCase)
+                : null
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> CopyFileAsync(
+        string sourceFilename,
+        string destinationFilename,
+        SaveFileOptions? options = null,
+        string? sourceETag = null,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new CopyObjectRequest
+        {
+            Bucket = _options.BucketName,
+            Key = destinationFilename,
+            SourceBucket = _options.BucketName,
+            SourceKey = sourceFilename,
+            IfMatch = sourceETag
+        };
+        if (options != null)
+        {
+            // 不带 x-oss-metadata-directive 时元数据连同 ACL 一起从源文件复制；带了 options 就用 REPLACE 以请求里的值替换。
+            // 其中 ACL 必须显式下发 default 才会回到跟随 bucket，不下发的话复制的是源文件的 ACL。
+            request.MetadataDirective = "REPLACE";
+            request.Acl = ToObjectAcl(options.Acl);
+            request.ContentType = options.ContentType;
+            request.CacheControl = options.CacheControl;
+            request.ContentDisposition = options.ContentDisposition;
+            request.ContentEncoding = options.ContentEncoding;
+            request.Metadata = ToRequestMetadata(options.Metadata);
+        }
+
+        try
+        {
+            var response = await client.CopyObjectAsync(request, cancellationToken: cancellationToken);
+            if (string.IsNullOrEmpty(response.ETag))
+            {
+                throw new InvalidOperationException(
+                    $"[{nameof(AliyunOssStorageProvider)}] Copy file failed, sourceFileName: {sourceFilename}, fileName: {destinationFilename}, statusCode: {response.StatusCode}, requestId: {response.RequestId}, message: {response.Status}");
+            }
+
+            return response.ETag;
+        }
+        catch (OperationException ex) when (IsServiceError(ex, HttpStatusCode.NotFound))
+        {
+            if (sourceETag != null)
+            {
+                // 调用方用 sourceETag 断言了源文件的状态，源文件不存在只是断言不成立，没有复制。
+                return null;
+            }
+
+            throw new FileNotFoundException(sourceFilename, ex);
+        }
+        catch (OperationException ex) when (sourceETag != null && IsServiceError(ex, HttpStatusCode.PreconditionFailed))
+        {
+            // 同上，源文件已被覆盖。
+            return null;
+        }
     }
 
     /// <inheritdoc />
@@ -317,6 +411,45 @@ public class AliyunOssStorageProvider(
         return GetUrl(client.Presign(request, GetExpiration(duration)), request.Key);
     }
 
+    private Task<PresignedUploadUrl> PresignUpload(
+        string filename,
+        TimeSpan duration,
+        SaveFileOptions options,
+        string? contentMd5)
+    {
+        var request = new PutObjectRequest
+        {
+            Bucket = _options.BucketName,
+            Key = filename,
+            Acl = ToRequestAcl(options.Acl),
+            CacheControl = options.CacheControl,
+            ContentType = options.ContentType,
+            ContentDisposition = options.ContentDisposition,
+            ContentEncoding = options.ContentEncoding,
+            Metadata = ToRequestMetadata(options.Metadata)
+        };
+        if (contentMd5 != null)
+        {
+            // Content-MD5 参与签名，上传方必须原样带上，OSS 会拒绝内容与它不一致的上传。
+            request.ContentMd5 = ToBase64Md5(contentMd5);
+        }
+
+        var link = client.Presign(request, GetExpiration(duration));
+
+        // SDK 只返回参与签名的请求头（x-oss-*、content-type、content-md5 等），Cache-Control 这类头不参与签名，
+        // 但对象的元数据要靠它写入，所以把两者合起来交给调用方，上传时一并带上。
+        var headers = ToMetadataHeaders(options);
+        if (link.SignedHeaders != null)
+        {
+            foreach (var (key, value) in link.SignedHeaders)
+            {
+                headers[key] = value;
+            }
+        }
+
+        return Task.FromResult(new PresignedUploadUrl(GetUrl(link, filename), headers));
+    }
+
     private DateTime GetExpiration(TimeSpan duration)
     {
         // SDK 忽略 Kind、把传入的时间直接当作 UTC，用本地时钟的 DateTime 会差出一个时区偏移。
@@ -332,6 +465,35 @@ public class AliyunOssStorageProvider(
         }
 
         return link.Url;
+    }
+
+    private static bool IsServiceError(OperationException exception, HttpStatusCode statusCode)
+    {
+        return exception.InnerException is ServiceException service && service.StatusCode == (int)statusCode;
+    }
+
+    private static string ToBase64Md5(string contentMd5)
+    {
+        // Convert.FromHexString 只校验字符和长度的奇偶，这里要求是 32 个 hex 字符的 MD5，不合格的统一抛 FormatException。
+        if (contentMd5.Length != 32)
+        {
+            throw new FormatException($"[{nameof(AliyunOssStorageProvider)}] {contentMd5} is not a md5 in hex.");
+        }
+
+        return Convert.ToBase64String(Convert.FromHexString(contentMd5));
+    }
+
+    private static string? ToMd5(string etag, HeadObjectResult head)
+    {
+        // 只有单次 PutObject 上传（Normal）的对象 ETag 才是内容的 MD5，分片上传的 ETag 是按另一套规则生成的，不是 MD5。
+        // KMS 加密的对象也不保证 ETag 是 MD5。
+        if (head.ObjectType != "Normal" || head.ServerSideEncryption == "KMS")
+        {
+            return null;
+        }
+
+        var hex = etag.Trim('"');
+        return hex.Length == 32 && hex.All(Uri.IsHexDigit) ? hex.ToLowerInvariant() : null;
     }
 
     private string GetPublicHost()

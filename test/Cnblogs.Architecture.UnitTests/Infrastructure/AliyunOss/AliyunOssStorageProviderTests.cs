@@ -379,6 +379,291 @@ public class AliyunOssStorageProviderTests
         Assert.Same(storage, scope.ServiceProvider.GetRequiredService<IFileDeliveryProvider>());
     }
 
+    [Fact]
+    public async Task GetFileStreamAsync_FileMissing_ThrowsFileNotFoundExceptionAsync()
+    {
+        // Arrange
+        var handler = CreateErrorHandler(HttpStatusCode.NotFound, "NoSuchKey");
+        var provider = CreateProvider(handler);
+
+        // Act & Assert — the sdk throws OperationException for every non-2xx response, the provider maps 404 to the
+        // exception IFileProvider promises, so callers work the same with every IFileProvider implementation.
+        await Assert.ThrowsAsync<FileNotFoundException>(() => provider.GetFileStreamAsync("images/missing.png"));
+    }
+
+    [Fact]
+    public async Task GetFileStreamAsync_AccessDenied_ThrowsOperationExceptionAsync()
+    {
+        // Arrange
+        var handler = CreateErrorHandler(HttpStatusCode.Forbidden, "AccessDenied");
+        var provider = CreateProvider(handler);
+
+        // Act & Assert — only 404 is mapped, other failures keep the sdk exception with status code and request id
+        await Assert.ThrowsAsync<OperationException>(() => provider.GetFileStreamAsync("images/a.png"));
+    }
+
+    [Fact]
+    public async Task GetFileMetadataAsync_NormalObject_ReturnsMd5AndCrc64Async()
+    {
+        // Arrange
+        var handler = CreateHeadHandler(
+            new Dictionary<string, string>
+            {
+                ["ETag"] = "\"B5AC6F1B2C1B4E5D6F7A8B9C0D1E2F30\"",
+                ["x-oss-object-type"] = "Normal",
+                ["x-oss-hash-crc64ecma"] = "14892662637445315124",
+                ["Content-Type"] = "image/png",
+                ["Cache-Control"] = "private",
+                ["Content-Disposition"] = "inline",
+                ["Content-Encoding"] = "identity",
+                ["Content-Length"] = "12345",
+                ["x-oss-meta-Owner"] = "catalog",
+                ["Last-Modified"] = "Thu, 31 Dec 2026 14:45:24 GMT"
+            });
+        var provider = CreateProvider(handler);
+
+        // Act
+        var metadata = await provider.GetFileMetadataAsync("images/a.png");
+
+        // Assert
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Head, request.Method);
+        Assert.Equal("/images/a.png", request.Uri.AbsolutePath);
+        Assert.NotNull(metadata);
+        Assert.Equal("\"B5AC6F1B2C1B4E5D6F7A8B9C0D1E2F30\"", metadata.ETag);
+        // A file uploaded with a single PutObject has the md5 of the content as its etag, it is exposed in lowercase hex
+        // so it compares with the md5 a client computed directly.
+        Assert.Equal("b5ac6f1b2c1b4e5d6f7a8b9c0d1e2f30", metadata.Md5);
+        Assert.Equal(14892662637445315124UL, metadata.Crc64);
+        Assert.Equal(12345, metadata.ContentLength);
+        Assert.Equal(new DateTimeOffset(2026, 12, 31, 14, 45, 24, TimeSpan.Zero), metadata.LastModified);
+        Assert.Equal("image/png", metadata.ContentType);
+        Assert.Equal("private", metadata.CacheControl);
+        Assert.Equal("inline", metadata.ContentDisposition);
+        Assert.Equal("identity", metadata.ContentEncoding);
+        Assert.Equal("catalog", metadata.Metadata!["owner"]);
+    }
+
+    [Fact]
+    public async Task GetFileMetadataAsync_MultipartObject_Md5IsNullAsync()
+    {
+        // Arrange
+        var handler = CreateHeadHandler(
+            new Dictionary<string, string>
+            {
+                ["ETag"] = "\"56E2D1431834E1399DEACC682570F97D-3\"",
+                ["x-oss-object-type"] = "Multipart",
+                ["x-oss-hash-crc64ecma"] = "16951443991259521618",
+                ["Content-Type"] = "application/octet-stream",
+                ["Content-Length"] = "254800"
+            });
+        var provider = CreateProvider(handler);
+
+        // Act
+        var metadata = await provider.GetFileMetadataAsync("videos/a.mp4");
+
+        // Assert — the etag of a multipart upload is built from the part etags and is not an md5, the crc64 is of the whole content
+        Assert.NotNull(metadata);
+        Assert.Equal("\"56E2D1431834E1399DEACC682570F97D-3\"", metadata.ETag);
+        Assert.Null(metadata.Md5);
+        Assert.Equal(16951443991259521618UL, metadata.Crc64);
+        Assert.Equal(254800, metadata.ContentLength);
+        Assert.Equal("application/octet-stream", metadata.ContentType);
+        Assert.Null(metadata.Metadata);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetFileMetadataAsync_FileMissing_ReturnsNullAsync(bool withErrorCode)
+    {
+        // Arrange — the service reports NoSuchKey in the x-oss-err header, a bare 404 without it must work as well
+        var handler = withErrorCode
+            ? CreateHeadErrorHandler()
+            : new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var provider = CreateProvider(handler);
+
+        // Act
+        var metadata = await provider.GetFileMetadataAsync("images/missing.png");
+
+        // Assert — a missing file is an answer, not a failure, so it can be used to tell whether an upload has landed
+        Assert.Null(metadata);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Head, request.Method);
+    }
+
+    [Fact]
+    public async Task GetFileMetadataAsync_AccessDenied_ThrowsOperationExceptionAsync()
+    {
+        // Arrange
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        var provider = CreateProvider(handler);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<OperationException>(() => provider.GetFileMetadataAsync("images/a.png"));
+    }
+
+    [Theory]
+    [InlineData("85f38228f035884df97d94501ffe457b")]
+    [InlineData("85F38228F035884DF97D94501FFE457B")]
+    public async Task GetUploadUrlAsync_WithContentMd5_SignsContentMd5Async(string contentMd5)
+    {
+        // Arrange
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var provider = CreateProvider(handler);
+
+        // Act
+        var result = await provider.GetUploadUrlAsync("images/a.png", TimeSpan.FromHours(1), new SaveFileOptions(), contentMd5);
+
+        // Assert — presigning is local, Content-MD5 takes part in the signature so the uploader must send it back and
+        // the storage rejects a content that does not match it
+        Assert.Empty(handler.Requests);
+        Assert.False(string.IsNullOrEmpty(HttpUtility.ParseQueryString(new Uri(result.Url).Query)["x-oss-signature"]));
+        Assert.Equal("hfOCKPA1iE35fZRQH/5Few==", result.Headers["Content-MD5"]);
+    }
+
+    [Fact]
+    public async Task GetUploadUrlAsync_WithoutContentMd5_NoContentMd5HeaderAsync()
+    {
+        // Arrange
+        var provider = CreateProvider(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        // Act
+        var result = await provider.GetUploadUrlAsync("images/a.png", TimeSpan.FromHours(1), new SaveFileOptions());
+
+        // Assert
+        Assert.False(result.Headers.ContainsKey("Content-MD5"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("85f38228f035884df97d94501ffe457")]
+    [InlineData("zzf38228f035884df97d94501ffe457b")]
+    public async Task GetUploadUrlAsync_InvalidContentMd5_ThrowsFormatExceptionAsync(string contentMd5)
+    {
+        // Arrange
+        var provider = CreateProvider(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        // Act & Assert — a malformed md5 would only fail later at the uploader with an obscure InvalidDigest
+        await Assert.ThrowsAsync<FormatException>(
+            () => provider.GetUploadUrlAsync("images/a.png", TimeSpan.FromHours(1), new SaveFileOptions(), contentMd5));
+    }
+
+    [Fact]
+    public async Task CopyFileAsync_WithoutOptions_CopiesMetadataAndAclAsync()
+    {
+        // Arrange
+        var handler = CreateXmlHandler(CopyObjectResponse);
+        var provider = CreateProvider(handler);
+
+        // Act
+        var etag = await provider.CopyFileAsync("images/a b.png", "images/copy.png");
+
+        // Assert — no directive and no acl header, so the storage copies both from the source file
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Put, request.Method);
+        Assert.Equal("/images/copy.png", request.Uri.AbsolutePath);
+        Assert.Equal("/bucket/images/a%20b.png", request.Headers["x-oss-copy-source"]);
+        Assert.False(request.Headers.ContainsKey("x-oss-metadata-directive"));
+        Assert.False(request.Headers.ContainsKey("x-oss-object-acl"));
+        Assert.False(request.Headers.ContainsKey("x-oss-copy-source-if-match"));
+        Assert.Equal("\"ABC\"", etag);
+    }
+
+    [Theory]
+    [InlineData(FileAcl.Default, "default")]
+    [InlineData(FileAcl.Private, "private")]
+    [InlineData(FileAcl.PublicRead, "public-read")]
+    public async Task CopyFileAsync_WithOptions_ReplacesMetadataAndAclAsync(FileAcl acl, string expectedAcl)
+    {
+        // Arrange
+        var handler = CreateXmlHandler(CopyObjectResponse);
+        var provider = CreateProvider(handler);
+        var options = new SaveFileOptions
+        {
+            Acl = acl,
+            ContentType = "image/jpeg",
+            CacheControl = "public",
+            Metadata = new Dictionary<string, string> { ["owner"] = "catalog" }
+        };
+
+        // Act
+        await provider.CopyFileAsync("images/a.png", "images/copy.png", options);
+
+        // Assert — Default is sent explicitly, omitting the header would copy the acl of the source file instead
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("REPLACE", request.Headers["x-oss-metadata-directive"]);
+        Assert.Equal(expectedAcl, request.Headers["x-oss-object-acl"]);
+        Assert.Equal("image/jpeg", request.Headers["Content-Type"]);
+        Assert.Equal("public", request.Headers["Cache-Control"]);
+        Assert.Equal("catalog", request.Headers["x-oss-meta-owner"]);
+    }
+
+    [Fact]
+    public async Task CopyFileAsync_WithSourceETag_SendsIfMatchAsync()
+    {
+        // Arrange
+        var handler = CreateXmlHandler(CopyObjectResponse);
+        var provider = CreateProvider(handler);
+
+        // Act
+        await provider.CopyFileAsync("images/a.png", "images/copy.png", null, "\"ABC\"");
+
+        // Assert
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("\"ABC\"", request.Headers["x-oss-copy-source-if-match"]);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.PreconditionFailed, "PreconditionFailed")]
+    [InlineData(HttpStatusCode.NotFound, "NoSuchKey")]
+    public async Task CopyFileAsync_SourceNotAsExpectedWithSourceETag_ReturnsNullAsync(
+        HttpStatusCode statusCode,
+        string errorCode)
+    {
+        // Arrange — the source was overwritten (412) or deleted (404) after its etag was read
+        var handler = CreateErrorHandler(statusCode, errorCode);
+        var provider = CreateProvider(handler);
+
+        // Act
+        var etag = await provider.CopyFileAsync("images/a.png", "images/copy.png", null, "\"ABC\"");
+
+        // Assert — the caller asserted the state of the source, it not holding is an answer rather than a failure
+        Assert.Null(etag);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("\"ABC\"", request.Headers["x-oss-copy-source-if-match"]);
+    }
+
+    [Fact]
+    public async Task CopyFileAsync_SourceMissing_ThrowsFileNotFoundExceptionAsync()
+    {
+        // Arrange
+        var handler = CreateErrorHandler(HttpStatusCode.NotFound, "NoSuchKey");
+        var provider = CreateProvider(handler);
+
+        // Act & Assert — without the etag assertion a missing source is simply an error
+        await Assert.ThrowsAsync<FileNotFoundException>(() => provider.CopyFileAsync("images/missing.png", "images/copy.png"));
+    }
+
+    [Fact]
+    public async Task CopyFileAsync_AccessDenied_ThrowsOperationExceptionAsync()
+    {
+        // Arrange
+        var handler = CreateErrorHandler(HttpStatusCode.Forbidden, "AccessDenied");
+        var provider = CreateProvider(handler);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<OperationException>(
+            () => provider.CopyFileAsync("images/a.png", "images/copy.png", null, "\"ABC\""));
+    }
+
+    private const string CopyObjectResponse = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <CopyObjectResult>
+            <ETag>"ABC"</ETag>
+        </CopyObjectResult>
+        """;
+
     private static FakeHttpMessageHandler CreateXmlHandler(string xml)
     {
         return new FakeHttpMessageHandler(
@@ -386,6 +671,50 @@ public class AliyunOssStorageProviderTests
             {
                 Content = new StringContent(xml, Encoding.UTF8, "application/xml")
             });
+    }
+
+    // The headers of a HEAD response are spread over HttpResponseMessage in .NET: Last-Modified and Content-* belong to
+    // the content, the others to the response itself, while the sdk reads them from both.
+    private static FakeHttpMessageHandler CreateHeadHandler(Dictionary<string, string> headers)
+    {
+        return new FakeHttpMessageHandler(_ => CreateResponseWithHeaders(HttpStatusCode.OK, headers));
+    }
+
+    // The service reports the error of a HEAD request in the x-oss-err header, as HEAD responses carry no body.
+    private static FakeHttpMessageHandler CreateHeadErrorHandler()
+    {
+        return new FakeHttpMessageHandler(
+            _ => CreateResponseWithHeaders(
+                HttpStatusCode.NotFound,
+                new Dictionary<string, string> { ["x-oss-err"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(ErrorXml("NoSuchKey"))) }));
+    }
+
+    private static FakeHttpMessageHandler CreateErrorHandler(HttpStatusCode statusCode, string errorCode)
+    {
+        return new FakeHttpMessageHandler(
+            _ => new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(ErrorXml(errorCode), Encoding.UTF8, "application/xml")
+            });
+    }
+
+    private static HttpResponseMessage CreateResponseWithHeaders(HttpStatusCode statusCode, Dictionary<string, string> headers)
+    {
+        // A HEAD response has no body, the empty content only carries the content headers.
+        var response = new HttpResponseMessage(statusCode) { Content = new ByteArrayContent([]) };
+        foreach (var (name, value) in headers)
+        {
+            var added = response.Headers.TryAddWithoutValidation(name, value)
+                        || response.Content.Headers.TryAddWithoutValidation(name, value);
+            Assert.True(added, $"{name} is not a valid response or content header.");
+        }
+
+        return response;
+    }
+
+    private static string ErrorXml(string errorCode)
+    {
+        return $"<Error><Code>{errorCode}</Code><Message>error</Message></Error>";
     }
 
     private static AliyunOssStorageProvider CreateProvider(
